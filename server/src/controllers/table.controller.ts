@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
-import * as tableService from '../service/table.service.ts';
-import { AppError } from '../utils/appError.ts';
+import * as tableService from '../service/table.service.js';
+import { AppError } from '../utils/appError.js';
 
 export const getAllTables = async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -41,7 +41,7 @@ export const lookupTable = async (req: Request, res: Response, next: NextFunctio
         }
 
         const result = await tableService.getTableInfoService(table);
-        res.status(200).json(result);
+        res.set('Cache-Control', 'no-store').status(200).json(result);
     } catch (error: any) {
         next(error);
     }

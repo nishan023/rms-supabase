@@ -1,6 +1,6 @@
 import express from 'express';
-import * as menuController from '../controllers/menu.controller.ts';
-import { protect } from '../middleware/auth.middleware.ts';
+import * as menuController from '../controllers/menu.controller.js';
+import { protect } from '../middleware/auth.middleware.js';
 
 const router = express.Router();
 

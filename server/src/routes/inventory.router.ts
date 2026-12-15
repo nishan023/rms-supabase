@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import * as inventoryController from '../controllers/inventory.controller.js'; // Check extension
 import { isAdmin } from '../middleware/auth.middleware.js'; 
-import { protect } from '../middleware/auth.middleware.ts';
+import { protect } from '../middleware/auth.middleware.js';
 
 const router = Router();
 

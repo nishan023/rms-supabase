@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { isAxiosError } from 'axios';
 import { X, Printer, Receipt, Search, CheckCircle, XCircle, UserPlus, Minus, Plus, Trash2 } from 'lucide-react';
 import logo from '../../assets/logo.png';
 import { payCash, payOnline, payMixed, payCredit } from '../../api/payment';
@@ -6,6 +7,8 @@ import { searchCustomers, addCustomer } from '../../api/credit';
 import type { Order, PaymentMethod, DiscountType } from '../../types/order';
 import { useOrderStore } from '../../store/useOrderStore';
 import toast from 'react-hot-toast';
+
+type CreditCustomer = { id: string; fullName: string; phoneNumber: string };
 
 interface ViewOrderDetailsModalProps {
     isOpen: boolean;
@@ -15,25 +18,23 @@ interface ViewOrderDetailsModalProps {
 
 const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModalProps) => {
     const { cancelOrder, updateOrderItem } = useOrderStore();
-    const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
-    const [discountType, setDiscountType] = useState<DiscountType>('PERCENT');
-    const [discountValue, setDiscountValue] = useState<number | ''>(0);
-    const [finalAmount, setFinalAmount] = useState<number>(0);
+    const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(order?.paymentMethod ?? 'CASH');
+    const [discountType, setDiscountType] = useState<DiscountType>(order?.discountType ?? 'PERCENT');
+    const [discountValue, setDiscountValue] = useState(Number(order?.discountValue) ? String(order?.discountValue) : '');
     const [isSaving, setIsSaving] = useState(false);
 
     // Credit payment states
-    const [searchQuery, setSearchQuery] = useState('');
-    const [searchResults, setSearchResults] = useState<any[]>([]);
+    const [searchQuery, setSearchQuery] = useState(order?.customerPhone ?? '');
+    const [searchResults, setSearchResults] = useState<CreditCustomer[]>([]);
     const [isSearching, setIsSearching] = useState(false);
     const [customerFound, setCustomerFound] = useState<boolean | null>(null);
-    const [foundCustomer, setFoundCustomer] = useState<any>(null);
+    const [foundCustomer, setFoundCustomer] = useState<CreditCustomer | null>(null);
     const [showCreateForm, setShowCreateForm] = useState(false);
     const [newCustomerName, setNewCustomerName] = useState('');
     const [newCustomerPhone, setNewCustomerPhone] = useState('');
 
-    // Mixed Payment State
-    const [mixedCash, setMixedCash] = useState<number>(0);
-    const [mixedOnline, setMixedOnline] = useState<number>(0);
+    // Keep the last edited side fixed while the other follows the discounted total.
+    const [split, setSplit] = useState<{ side: 'cash' | 'online'; amount: number }>();
 
     // Debounced Search Effect
     useEffect(() => {
@@ -57,39 +58,29 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
         return () => clearTimeout(timer);
     }, [searchQuery, customerFound]);
 
-    useEffect(() => {
-        if (order) {
-            const baseAmount = Number(order.totalAmount ?? order.finalAmount ?? 0);
-            setFinalAmount(Number(order.finalAmountAfterDiscount ?? baseAmount));
-            setPaymentMethod(order.paymentMethod ?? 'CASH');
-            setDiscountType(order.discountType ?? 'PERCENT');
-            setDiscountValue(Number(order.discountValue ?? 0));
-            if (order.customerPhone) setSearchQuery(order.customerPhone);
-        }
-    }, [order]);
+    const isPaid = order?.status === 'paid';
+    const baseAmount = Number(order?.totalAmount ?? order?.finalAmount ?? 0);
+    const maxDiscount = discountType === 'PERCENT' ? 100 : baseAmount;
+    const invalidDiscount = Number(discountValue) < 0 || Number(discountValue) > maxDiscount;
+    const value = Math.min(maxDiscount, Math.max(0, Number(discountValue)));
+    const subtotalPaisa = Math.round(baseAmount * 100);
+    const discountPaisa = isPaid && order.discountAmount != null
+        ? Math.round(Number(order.discountAmount) * 100)
+        : discountType === 'PERCENT' ? Math.round(subtotalPaisa * value / 100) : Math.round(value * 100);
+    const discountAmount = discountPaisa / 100;
+    const finalAmount = Math.max(0, subtotalPaisa - discountPaisa) / 100;
 
-    // ... useEffect for discount calc ...
+    const splitAmount = Math.min(finalAmount, split?.amount ?? 0);
+    const remainder = split ? Math.round((finalAmount - splitAmount) * 100) / 100 : 0;
+    const mixedCash = isPaid ? Number(order.cashAmount ?? 0) : split?.side === 'cash' ? splitAmount : remainder;
+    const mixedOnline = isPaid ? Number(order.onlineAmount ?? 0) : split?.side === 'online' ? splitAmount : remainder;
 
-    // ... useEffect for mixed payment ...
-
-    const handleMixedChange = (type: 'cash' | 'online', value: string) => {
-        // ... handled in original code ...
-        const val = parseFloat(value) || 0;
-        if (type === 'cash') {
-            setMixedCash(val);
-            setMixedOnline(Math.max(0, finalAmount - val));
-        } else {
-            setMixedOnline(val);
-            setMixedCash(Math.max(0, finalAmount - val));
-        }
+    const handleMixedChange = (side: 'cash' | 'online', input: string) => {
+        setSplit({ side, amount: Math.max(0, Math.round(Number(input) * 100) / 100) });
     };
 
-    const baseAmount = order ? Number(order.totalAmount ?? order.finalAmount ?? 0) : 0;
-    const currentDiscountValue = typeof discountValue === 'number' ? discountValue : 0;
-    const discountAmount = discountType === 'PERCENT' ? (baseAmount * currentDiscountValue) / 100 : currentDiscountValue;
     const isCancelled = order?.status === 'cancelled';
     const isServed = order?.status === 'served';
-    const isPaid = order?.status === 'paid';
     const canModify = !isCancelled && !isPaid && !isServed;
 
     // Manual search button fallback
@@ -121,30 +112,29 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
             setShowCreateForm(false);
             setSearchQuery(''); // clear search to avoid confusion or keep it?
             toast.success('Account created');
-        } catch (error: any) {
-            toast.error(error?.response?.data?.message || 'Failed to create account');
+        } catch (error) {
+            toast.error(isAxiosError(error) && error.response?.data?.message || 'Failed to create account');
         }
     };
 
     const handleSavePayment = async () => {
-        if (!order || isSaving) return;
+        if (!order || isSaving || invalidDiscount || isPaid || isCancelled) return;
         if (paymentMethod === 'CREDIT' && !customerFound) return toast.error('Verify customer for credit');
 
         setIsSaving(true);
         try {
-            const val = typeof discountValue === 'number' ? discountValue : 0;
             const payload = {
                 orderId: order.id,
-                discount: val > 0 ? { type: discountType, value: val } : undefined,
-                cashAmount: paymentMethod === 'CASH' || paymentMethod === 'MIXED' ? finalAmount : undefined,
-                onlineAmount: paymentMethod === 'ONLINE' || paymentMethod === 'MIXED' ? finalAmount : undefined,
+                discount: value > 0 ? { type: discountType, value } : undefined,
+                cashAmount: paymentMethod === 'CASH' ? finalAmount : undefined,
+                onlineAmount: paymentMethod === 'ONLINE' ? finalAmount : undefined,
                 customerPhone: paymentMethod === 'CREDIT' ? foundCustomer?.phoneNumber : undefined,
             };
 
             if (paymentMethod === 'CASH') await payCash(payload);
             else if (paymentMethod === 'ONLINE') await payOnline(payload);
             else if (paymentMethod === 'MIXED') {
-                if (Math.abs(mixedCash + mixedOnline - finalAmount) > 1) {
+                if (Math.round((mixedCash + mixedOnline) * 100) !== Math.round(finalAmount * 100)) {
                     return toast.error(`Total must equal Rs. ${finalAmount}`);
                 }
                 await payMixed({ ...payload, cashAmount: mixedCash, onlineAmount: mixedOnline });
@@ -153,8 +143,8 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
 
             toast.success('Payment saved');
             onClose();
-        } catch (error: any) {
-            toast.error(error?.response?.data?.message || 'Error saving payment');
+        } catch (error) {
+            toast.error(isAxiosError(error) && error.response?.data?.message || 'Error saving payment');
         } finally {
             setIsSaving(false);
         }
@@ -199,19 +189,6 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
 
         const printWindow = window.open('', '_blank');
         if (!printWindow) return;
-
-        // Calculate amounts for printing - use saved order data if available (for paid orders)
-        const printBaseAmount = Number(order.totalAmount || 0);
-        const printDiscountValue = Number(order.discountValue || 0);
-        const printDiscountType = order.discountType || 'PERCENT';
-
-        // Calculate discount amount
-        const printDiscountAmount = printDiscountType === 'PERCENT'
-            ? (printBaseAmount * printDiscountValue) / 100
-            : printDiscountValue;
-
-        // Calculate final payable amount
-        const printFinalAmount = Math.max(0, printBaseAmount - printDiscountAmount);
 
         const orderTitle = order.orderNumber || order.id.slice(0, 8);
         const tableLabel = order.table?.tableCode || order.tableNumber;
@@ -406,9 +383,9 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
 
                 <div class="summary-section">
                     <div class="totals">
-                        <p><span>Subtotal:</span> <span>Rs. ${printBaseAmount.toFixed(2)}</span></p>
-                        ${printDiscountAmount > 0 ? `<p style="color: #d97706;"><span>Discount (${printDiscountType === 'PERCENT' ? printDiscountValue + '%' : 'Fixed'}):</span> <span>-Rs. ${printDiscountAmount.toFixed(2)}</span></p>` : ''}
-                        <p class="grand-total"><span>Total Payable:</span> <span>Rs. ${printFinalAmount.toFixed(2)}</span></p>
+                        <p><span>Subtotal:</span> <span>Rs. ${baseAmount.toFixed(2)}</span></p>
+                        ${discountAmount > 0 ? `<p style="color: #d97706;"><span>Discount (${discountType === 'PERCENT' ? value + '%' : 'Fixed'}):</span> <span>-Rs. ${discountAmount.toFixed(2)}</span></p>` : ''}
+                        <p class="grand-total"><span>Total Payable:</span> <span>Rs. ${finalAmount.toFixed(2)}</span></p>
                     </div>
                 </div>
 
@@ -529,6 +506,7 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
                                 {(['CASH', 'ONLINE', 'MIXED', 'CREDIT'] as const).map(m => (
                                     <button
                                         key={m}
+                                        disabled={isPaid || isCancelled || isSaving}
                                         onClick={() => setPaymentMethod(m)}
                                         className={`py-2.5 px-3 rounded-lg border text-xs font-bold transition-all flex items-center justify-center gap-2
                                             ${paymentMethod === m
@@ -554,6 +532,7 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
                                                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-xs font-bold">Rs.</span>
                                                 <input
                                                     type="number"
+                                                    min={0} max={finalAmount} step="0.01" disabled={isPaid || isCancelled || isSaving}
                                                     value={mixedCash === 0 ? '' : mixedCash}
                                                     onChange={(e) => handleMixedChange('cash', e.target.value)}
                                                     placeholder="0"
@@ -567,6 +546,7 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
                                                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-xs font-bold">Rs.</span>
                                                 <input
                                                     type="number"
+                                                    min={0} max={finalAmount} step="0.01" disabled={isPaid || isCancelled || isSaving}
                                                     value={mixedOnline === 0 ? '' : mixedOnline}
                                                     onChange={(e) => handleMixedChange('online', e.target.value)}
                                                     placeholder="0"
@@ -597,7 +577,7 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
                                             {/* Search Results Dropdown - Only show if there are actual results */}
                                             {searchQuery.length >= 2 && !customerFound && searchResults.length > 0 && (
                                                 <div className="absolute top-full left-0 right-0 z-10 bg-white border rounded-lg shadow-lg mt-1 max-h-48 overflow-y-auto">
-                                                    {searchResults.map((customer: any) => (
+                                                    {searchResults.map(customer => (
                                                         <div
                                                             key={customer.id}
                                                             onClick={() => {
@@ -607,8 +587,8 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
                                                             }}
                                                             className="p-2 hover:bg-orange-50 cursor-pointer border-b last:border-0"
                                                         >
-                                                            <p className="text-sm font-bold text-gray-800">{customer.fullName || customer.name}</p>
-                                                            <p className="text-xs text-gray-500">{customer.phoneNumber || customer.phone}</p>
+                                                            <p className="text-sm font-bold text-gray-800">{customer.fullName}</p>
+                                                            <p className="text-xs text-gray-500">{customer.phoneNumber}</p>
                                                         </div>
                                                     ))}
                                                 </div>
@@ -624,11 +604,11 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
                                         <div className="flex items-center justify-between text-sm font-medium text-green-700 bg-green-50 p-2 rounded-lg border border-green-100">
                                             <div className="flex items-center gap-2">
                                                 <CheckCircle className="w-4 h-4" />
-                                                <span>{foundCustomer.fullName || foundCustomer.name}</span>
+                                                <span>{foundCustomer.fullName}</span>
                                             </div>
                                             <div className="flex items-center gap-2">
                                                 <span className="text-xs text-green-600 bg-white px-2 py-0.5 rounded border border-green-200">
-                                                    {foundCustomer.phoneNumber || foundCustomer.phone}
+                                                    {foundCustomer.phoneNumber}
                                                 </span>
                                                 <button onClick={() => { setCustomerFound(false); setFoundCustomer(null); }} className="p-1 hover:bg-green-200 rounded text-green-800">
                                                     <XCircle className="w-4 h-4" />
@@ -699,10 +679,10 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
                             )}
 
                             {/* Discount Input */}
-                            {paymentMethod !== 'CREDIT' && (
+                            {!isPaid && !isCancelled && (
                                 <div className="p-4 border rounded-xl bg-white shadow-sm space-y-3">
                                     <div className="flex items-center justify-between">
-                                        <label className="text-xs font-bold text-gray-700">Apply Discount</label>
+                                        <label htmlFor="order-discount" className="text-xs font-bold text-gray-700">Apply Discount</label>
                                         <div className="flex border rounded-lg overflow-hidden p-0.5 bg-gray-100">
                                             <button onClick={() => setDiscountType('PERCENT')} className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all ${discountType === 'PERCENT' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500'}`}>%</button>
                                             <button onClick={() => setDiscountType('FIXED')} className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all ${discountType === 'FIXED' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500'}`}>Rs</button>
@@ -711,13 +691,18 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
                                     <div className="relative">
                                         <input
                                             type="number"
-                                            value={discountValue === 0 ? '' : discountValue}
-                                            onChange={e => setDiscountValue(e.target.value === '' ? '' : Number(e.target.value))}
+                                            id="order-discount" min={0} max={maxDiscount} step="0.01"
+                                            disabled={isSaving} aria-invalid={invalidDiscount}
+                                            value={discountValue}
+                                            onChange={e => setDiscountValue(e.target.value)}
                                             placeholder="Enter discount value"
-                                            className="w-full pl-3 pr-16 py-2 border rounded-lg text-sm outline-none focus:ring-2 focus:ring-gray-200"
+                                            className="w-full pl-3 pr-28 py-2 border rounded-lg text-sm outline-none focus:ring-2 focus:ring-gray-200"
                                         />
-                                        {discountAmount > 0 && (
-                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-green-600">
+                                        {invalidDiscount && <p role="alert" className="mt-2 text-xs text-red-700">
+                                            {discountType === 'PERCENT' ? 'Enter a percentage from 0 to 100.' : `Enter an amount from Rs. 0 to Rs. ${baseAmount.toFixed(2)}.`}
+                                        </p>}
+                                        {!invalidDiscount && discountAmount > 0 && (
+                                            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-green-600">
                                                 -Rs. {discountAmount.toFixed(2)}
                                             </span>
                                         )}
@@ -737,22 +722,20 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
                                         <span>Subtotal</span>
                                         <span className="font-medium">Rs. {baseAmount.toFixed(2)}</span>
                                     </div>
-                                    {paymentMethod !== 'CREDIT' && (
-                                        <div className="flex justify-between text-sm text-green-600">
-                                            <span>Discount</span>
-                                            <span className="font-medium">- Rs. {discountAmount.toFixed(2)}</span>
-                                        </div>
-                                    )}
+                                    <div className="flex justify-between text-sm text-green-600">
+                                        <span>Discount</span>
+                                        <span className="font-medium">- Rs. {discountAmount.toFixed(2)}</span>
+                                    </div>
                                     <div className="pt-3 border-t border-orange-200 flex justify-between items-center mt-2">
                                         <span className="text-sm font-bold text-orange-900">TOTAL PAYABLE</span>
-                                        <span className="text-2xl font-black text-gray-900">Rs. {finalAmount.toFixed(2)}</span>
+                                        <output aria-label="Total payable" className="text-2xl font-black text-gray-900 tabular-nums">Rs. {finalAmount.toFixed(2)}</output>
                                     </div>
                                 </div>
                             </div>
 
                             <button
                                 onClick={handleSavePayment}
-                                disabled={isSaving || (paymentMethod === 'CREDIT' && !customerFound) || order.status === 'paid'}
+                                disabled={isSaving || invalidDiscount || (paymentMethod === 'CREDIT' && !customerFound) || isPaid || isCancelled}
                                 className="w-full bg-green-600 text-white py-3.5 rounded-xl font-bold text-sm uppercase hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm transition-all flex items-center justify-center gap-2"
                             >
                                 {isSaving ? 'Processing...' : order.status === 'paid' ? 'Order Paid' : 'Receive Payment >'}
@@ -760,6 +743,7 @@ const ViewOrderDetailsModal = ({ isOpen, order, onClose }: ViewOrderDetailsModal
 
                             <button
                                 onClick={handlePrint}
+                                disabled={invalidDiscount}
                                 className="w-full bg-white border border-gray-200 text-gray-700 py-3 rounded-xl font-bold text-sm uppercase hover:bg-gray-50 hover:border-gray-300 transition-all flex items-center justify-center gap-2"
                             >
                                 <Printer className="w-4 h-4" /> Print Receipt

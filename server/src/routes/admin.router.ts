@@ -1,10 +1,12 @@
 import express from 'express';
-import * as adminController from '../controllers/admin.controller.ts';
-import * as creditController from '../controllers/credit.controller.ts';
-import { protect } from '../middleware/auth.middleware.ts';
+import * as adminController from '../controllers/admin.controller.js';
+import * as creditController from '../controllers/credit.controller.js';
+import { protect, isAdmin } from '../middleware/auth.middleware.js';
+import { createStaffOrder } from '../controllers/order.controller.js';
 
 const router = express.Router();
 
+router.post('/orders', protect, isAdmin, createStaffOrder);
 router.get('/orders/active', protect, adminController.getActiveOrders);
 router.get('/orders/history', protect, adminController.getOrderHistory);
 router.patch('/orders/:orderId/serve', protect, adminController.serveOrder);

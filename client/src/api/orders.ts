@@ -3,24 +3,41 @@ import api from "./axios";
 
 // --- CUSTOMER ENDPOINTS ---
 
-export const createOrder = async (payload: {
+interface OrderInput {
   tableCode?: string;
   customerType: "DINE_IN" | "WALK_IN" | "ONLINE";
   items: { menuItemId: string; quantity: number }[];
   customerName?: string;
   mobileNumber?: string;
-}) => {
-  const response = await api.post("/orders", payload);
+}
+
+export type TableCheckout =
+  | { mode: "create" | "closed"; version: string }
+  | { mode: "join"; version: string; expiresAt: string };
+
+export type GroupAccess = { code: string; version: string };
+
+export const createOrder = async (payload: OrderInput, seating?: GroupAccess) => {
+  const response = await api.post("/orders", payload, {
+    headers: seating ? { "X-Seating-Code": seating.code, "X-Seating-Version": seating.version } : {},
+  });
   return response.data;
 };
 
 // Fetch single order by ID (customer tracking)
-export const getOrderById = async (orderId: string) => {
-  const response = await api.get(`/orders/${orderId}`);
+export const getOrderById = async (orderId: string, seatingCode?: string) => {
+  const response = await api.get(`/orders/${orderId}`, {
+    headers: seatingCode ? { "X-Seating-Code": seatingCode } : {},
+  });
   return response.data;
 };
 
 // --- ADMIN ENDPOINTS (Protected) ---
+
+export const createStaffOrder = async (payload: OrderInput) => {
+  const response = await api.post("/admin/orders", payload);
+  return response.data;
+};
 
 // Fetch all active orders (pending, preparing, served)
 export const getActiveOrders = async () => {

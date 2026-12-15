@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken';
-import { config } from '../config/env.ts';
+import { config } from '../config/env.js';
 
 export const createAccessToken = (userId: string, email: string, role: string) => {
   return jwt.sign(

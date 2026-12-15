@@ -1,5 +1,5 @@
-import prisma from '../config/prisma.ts';
-import { AppError } from '../utils/appError.ts';
+import prisma from '../config/prisma.js';
+import { AppError } from '../utils/appError.js';
 import { CreditTransactionType } from '@prisma/client';
 
 export const createCreditAccount = async (data: { fullName: string; phoneNumber: string }) => {

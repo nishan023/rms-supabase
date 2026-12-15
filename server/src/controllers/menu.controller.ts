@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
-import * as menuService from '../service/menu.service.ts';
+import * as menuService from '../service/menu.service.js';
 
 // GET /menu - Public: Fetch all menu items
 export const getPublicMenu = async (req: Request, res: Response, next: NextFunction) => {

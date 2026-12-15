@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
-import * as paymentService from '../service/payment.service.ts';
-import { AppError } from '../utils/appError.ts';
+import * as paymentService from '../service/payment.service.js';
+import { AppError } from '../utils/appError.js';
 
 export const payCash = async (req: Request, res: Response, next: NextFunction) => {
     try {

@@ -1,68 +1,51 @@
-// Menu API functions for add, edit, update, delete using exios (local axios instance)
-
 import api from './axios';
+import type { MenuCategory, MenuItem } from '../types/menu';
 
-// Add menu item
-export async function addMenuItem(data: any): Promise<any> {
-  const response = await api.post('/menu/admin', data);
-  return response.data;
+export type MenuInput = Pick<MenuItem, 'name' | 'price' | 'department' | 'isAvailable' | 'isSpecial' | 'isVeg'> & {
+  categoryId: string;
+};
+
+type Category = { id: string; name: string };
+type ItemResponse = { menuItem: Omit<MenuItem, 'category'> & { category: Category } };
+
+export async function addMenuItem(data: MenuInput) {
+  return (await api.post<ItemResponse>('/menu/admin', data)).data;
 }
 
-// Update/Edit menu item by ID
-export async function updateMenuItem(id: string, data: any): Promise<any> {
-  const response = await api.put(`/menu/admin/${id}`, data);
-  return response.data;
+export async function updateMenuItem(id: string, data: Partial<MenuInput>) {
+  return (await api.put<ItemResponse>(`/menu/admin/${id}`, data)).data;
 }
 
-// Delete menu item by ID
-export async function deleteMenuItem(id: string): Promise<void> {
+export async function deleteMenuItem(id: string) {
   await api.delete(`/menu/admin/${id}`);
 }
 
-// Fetch all menu items
-export async function fetchMenuItems(): Promise<any[]> {
-  const response = await api.get('/menu');
-  return response.data.menu || [];
+export async function fetchMenuItems(): Promise<MenuCategory[]> {
+  const { data } = await api.get<{ menu: MenuCategory[] }>('/menu');
+  return data.menu;
 }
 
-// --- CATEGORY API ---
-
-// Fetch all categories
-export async function fetchCategories(): Promise<any[]> {
-  const response = await api.get('/menu/admin/category');
-  return response.data.categories || [];
+export async function fetchCategories() {
+  const { data } = await api.get<{ categories: Category[] }>('/menu/admin/category');
+  return data.categories;
 }
 
-// Add category
-export async function addCategory(name: string): Promise<any> {
-  const response = await api.post('/menu/admin/category', { name });
-  return response.data;
+export async function addCategory(name: string) {
+  return (await api.post('/menu/admin/category', { name })).data;
 }
 
-// Update category
-export async function updateCategory(id: string, name: string): Promise<any> {
-  const response = await api.put(`/menu/admin/category/${id}`, { name });
-  return response.data;
+export async function updateCategory(id: string, name: string) {
+  return (await api.put(`/menu/admin/category/${id}`, { name })).data;
 }
 
-// Delete category
-export async function deleteCategory(id: string): Promise<any> {
-  const response = await api.delete(`/menu/admin/category/${id}`);
-  return response.data;
+export async function deleteCategory(id: string) {
+  return (await api.delete(`/menu/admin/category/${id}`)).data;
 }
 
-// Update menu item availability (toggle isAvailable by ID)
-export async function updateMenuItemAvailability(id: string, isAvailable: boolean): Promise<any> {
-  const response = await api.patch(`/menu/admin/${id}/availability`, { isAvailable });
-  return response.data;
+export async function updateMenuItemAvailability(id: string, isAvailable: boolean) {
+  return (await api.patch<ItemResponse>(`/menu/admin/${id}/availability`, { isAvailable })).data;
 }
 
-// Toggle the "isSpecial" flag for a menu item by ID
-export async function toggleSpecial(id: string, isSpecial: boolean): Promise<any> {
-  const response = await api.patch(`/menu/admin/${id}/special`, { isSpecial });
-  return response.data;
+export async function toggleSpecial(id: string, isSpecial: boolean) {
+  return (await api.patch<ItemResponse>(`/menu/admin/${id}/special`, { isSpecial })).data;
 }
-
-
-
-

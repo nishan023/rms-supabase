@@ -1,5 +1,5 @@
-import prisma from '../config/prisma.ts';
-import { AppError } from '../utils/appError.ts';
+import prisma from '../config/prisma.js';
+import { AppError } from '../utils/appError.js';
 
 
 interface OrderItemInput {
@@ -28,7 +28,7 @@ export const getActiveOrdersService = async () => {
             status: { in: ['pending', 'preparing', 'served'] }
         },
         include: {
-            table: true,
+            table: { omit: { qrToken: true } },
             items: {
                 include: { menuItem: true }
             }
@@ -38,32 +38,24 @@ export const getActiveOrdersService = async () => {
     return { orders };
 };
 
-export const serveOrderService = async (orderId: string) => {
-    const order = await prisma.order.update({
-        where: { id: orderId },
-        data: { status: 'served' }
+async function updateOpenOrderStatus(orderId: string, status: 'served' | 'preparing') {
+    const [order] = await prisma.order.updateManyAndReturn({
+        where: { id: orderId, status: { in: ['pending', 'preparing', 'served'] } },
+        data: { status },
     });
+    if (!order) throw new AppError('This bill is no longer open.', 409);
+    return { message: status === 'served' ? 'Order marked as served' : 'Order is being prepared', order };
+}
 
-
-    return { message: 'Order marked as served', order };
-};
-
-export const preparingOrderService = async (orderId: string) => {
-    const order = await prisma.order.update({
-        where: { id: orderId },
-        data: { status: 'preparing' }
-    });
-
-
-    return { message: 'Order is being prepared', order };
-};
+export const serveOrderService = (orderId: string) => updateOpenOrderStatus(orderId, 'served');
+export const preparingOrderService = (orderId: string) => updateOpenOrderStatus(orderId, 'preparing');
 
 export const getBillService = async (orderId: string) => {
     const order = await prisma.order.findUnique({
         where: { id: orderId },
         include: {
             items: { include: { menuItem: true } },
-            table: true
+            table: { omit: { qrToken: true } }
         }
     });
     if (!order) throw new AppError('Order not found', 404);
@@ -137,7 +129,7 @@ export const getOrderHistoryService = async () => {
         prisma.order.findMany({
             where: { status: 'paid' },
             include: {
-                table: true,
+                table: { omit: { qrToken: true } },
                 items: { include: { menuItem: true } }
             },
             orderBy: { updatedAt: 'desc' }

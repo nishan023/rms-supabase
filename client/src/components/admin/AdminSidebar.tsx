@@ -1,103 +1,65 @@
+import { BarChart3, ClipboardList, LayoutDashboard, LogOut, Package, QrCode, ReceiptText, UserRound, Users, Utensils, X } from 'lucide-react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useAuthStore } from '../../store/useAuthStore';
+import { clearStaffDrafts } from '../../store/useCartStore';
 
-
-import React from "react";
-import { BarChart3, Home, LogOut, Package, ShoppingBag, User, Utensils, X } from "lucide-react";
-import { useNavigate, useLocation } from "react-router-dom";
-import {useAuthStore} from '../../store/useAuthStore' // Correct import for store usage
-
-
-
-const menuItems = [
-  { path: '/admin/dashboard', icon: Home, label: 'Dashboard' },
-  { path: '/admin/menu', icon: Utensils, label: 'Menu' },
-  { path: '/admin/orders', icon: ShoppingBag, label: 'Orders' },
-  { path: '/admin/walk-in-customer', icon: ShoppingBag, label: 'Walk-In-Customer' },
-  { path: '/admin/generate-qr', icon: ShoppingBag, label: 'Generate QR' },
-  { path: '/admin/inventory', icon: ShoppingBag, label: 'Inventory' },
-  { path: '/admin/credit', icon: Package, label: 'Credit' },
-  { path: '/admin/reports', icon: BarChart3, label: 'Reports' },
+const sections = [
+  { title: 'Service', links: [
+    { path: 'dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+    { path: 'orders', icon: ClipboardList, label: 'Orders' },
+    { path: 'walk-in-customer', icon: Users, label: 'Walk-in customers' },
+    { path: 'menu', icon: Utensils, label: 'Menu' },
+    { path: 'generate-qr', icon: QrCode, label: 'Tables & QR codes' },
+  ] },
+  { title: 'Management', links: [
+    { path: 'inventory', icon: Package, label: 'Inventory' },
+    { path: 'credit', icon: ReceiptText, label: 'Credit ledger' },
+    { path: 'reports', icon: BarChart3, label: 'Reports' },
+  ] },
 ];
 
-
-interface AdminSidebarProps {
-  sidebarOpen?: boolean;
-  setSidebarOpen?: (open: boolean) => void;
-}
-
-const AdminSidebar: React.FC<AdminSidebarProps> = ({ sidebarOpen = false, setSidebarOpen = () => {} }) => {
+export default function AdminSidebar({ onClose }: { onClose?: () => void }) {
+  const { user, logout } = useAuthStore();
   const navigate = useNavigate();
-  const location = useLocation();
-  const {logout} = useAuthStore(); // get logout from zustand store
-
+  const { pathname } = useLocation();
   return (
-    <>
-      {/* Mobile Overlay */}
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-        ></div>
-      )}
-
-      {/* Sidebar */}
-      <div className={`fixed lg:static inset-y-0 left-0 transform ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 transition-transform duration-300 ease-in-out z-50 w-64 bg-slate-800 text-white flex flex-col`}>
-        <div className="p-6 border-b border-slate-700">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="text-3xl">🍽️</div>
-              <div>
-                <h2 className="font-bold text-lg">RMS Admin</h2>
-                <p className="text-xs text-slate-400">Dashboard</p>
-              </div>
-            </div>
-            <div onClick={() => setSidebarOpen(false)} className="lg:hidden">
-              <X className="w-5 h-5" />
-            </div>
-          </div>
+    <aside className="w-60 flex flex-col bg-slate-800 text-white h-dvh">
+      <div className="flex items-center gap-3 px-5 h-[78px] shrink-0 border-b border-slate-700">
+        <img src="/logo.png" alt="" className="w-10 h-10 rounded-full" />
+        <div>
+          <div className="font-semibold text-lg leading-6">Aaradhya</div>
+          <div className="text-xs text-slate-300">Restaurant</div>
         </div>
-
-        <nav className="flex-1 p-4 space-y-2">
-          {menuItems.map((item) => (
-            <button
-              key={item.path}
-              onClick={() => {
-                navigate(item.path);
-                setSidebarOpen(false);
-              }}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all ${
-                location.pathname === item.path || location.pathname.startsWith(item.path + '/')
-                  ? 'bg-orange-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              <item.icon className="w-5 h-5" />
-              <span className="font-medium">{item.label}</span>
-            </button>
-          ))}
-        </nav>
-
-        <div className="p-4 border-t border-slate-700">
-          <div className="flex items-center gap-3 px-4 py-3 bg-slate-700 rounded-lg mb-2">
-            <User className="w-5 h-5" />
-            <div className="flex-1">
-              <p className="font-medium text-sm">Admin User</p>
-              <p className="text-xs text-slate-400">admin@gmail.com</p>
-            </div>
-          </div>
-          <button
-            onClick={async () => {
-                await logout();
-                navigate('/admin/login');
-                setSidebarOpen(false);
-            }}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2 text-red-400 hover:bg-slate-700 rounded-lg transition-all"
-          >
-            <LogOut className="w-4 h-4" />
-            <span className="text-sm font-medium">Logout</span>
-          </button>
-        </div>
+        {onClose && <button aria-label="Close navigation" onClick={onClose} className="ml-auto p-1"><X size={18} /></button>}
       </div>
-    </>
+      <nav className="flex-1 overflow-auto p-3">
+        {sections.map(section => (
+          <div key={section.title} className="mb-6 space-y-1">
+            <h2 className="px-3 pt-3 pb-2 uppercase text-slate-400 text-[11px] tracking-[.14em] font-semibold">{section.title}</h2>
+            {section.links.map(({ path, icon: Icon, label }) => (
+              <NavLink key={path} to={`/admin/${path}`} onClick={onClose}
+                className={({ isActive }) => {
+                  const active = isActive || (path === 'walk-in-customer' && pathname === '/admin/walk-in-order')
+                    || (path === 'orders' && pathname === '/admin/create-order');
+                  return `flex items-center gap-3 text-sm font-medium px-3 py-3 rounded-lg ${active ? 'bg-orange-600 text-white' : 'text-slate-200 hover:bg-slate-700'}`;
+                }}>
+                <Icon size={18} />{label}
+              </NavLink>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <div className="flex items-center gap-3 px-4 py-5 border-t border-slate-700">
+        <UserRound size={18} className="shrink-0 text-slate-300" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium capitalize">{user?.role || 'Admin'}</div>
+          <div title={user?.email} className="text-xs text-slate-300 truncate">{user?.email}</div>
+        </div>
+        <button title="Sign out" aria-label="Sign out" className="p-2 hover:bg-slate-700 rounded"
+          onClick={() => { clearStaffDrafts(); logout(); navigate('/admin/login'); }}>
+          <LogOut size={18} />
+        </button>
+      </div>
+    </aside>
   );
-}  
-export default AdminSidebar;
+}

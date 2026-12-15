@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { toast } from "react-hot-toast";
 import type { MenuItem } from "../types/menu";
-import { createOrder } from "../api/orders";
+import { createOrder, type TableCheckout, type GroupAccess } from "../api/orders";
 
 export interface CustomerOrder {
   orderId: string;
@@ -14,6 +14,7 @@ export interface CustomerOrder {
   status: "pending" | "preparing" | "served" | "paid" | "cancelled";
   createdAt: string;
   tableCode?: string;
+  checkout?: TableCheckout;
   customerType: "DINE_IN" | "WALK_IN" | "ONLINE";
   customerName?: string;
   mobileNumber?: string;
@@ -26,6 +27,7 @@ interface CustomerOrderStore {
   createOrder: (payload: {
     items: (MenuItem & { quantity: number })[];
     tableCode?: string;
+    seating?: GroupAccess;
     customerType: "DINE_IN" | "WALK_IN" | "ONLINE";
     customerName?: string;
     mobileNumber?: string;
@@ -40,47 +42,38 @@ export const useCustomerOrderStore = create<CustomerOrderStore>((set, get) => ({
   recentOrder: null,
   orders: [],
 
-  createOrder: async ({ items, tableCode, customerType, customerName, mobileNumber }) => {
-    try {
-      if (!items || items.length === 0) {
-        throw new Error("Cannot create order with empty cart");
-      }
-
-      const mappedItems = items.map(item => ({
-        menuItemId: item.id,
-        quantity: item.quantity
-      }));
-
-      const response = await createOrder({
-        items: mappedItems,
-        tableCode,
-        customerType,
-        customerName,
-        mobileNumber
-      });
-
-      // Handle both wrapped { order: ... } and direct order responses
-      const newOrder = response?.order || response;
-
-      if (!newOrder || !newOrder.orderId) {
-        throw new Error("Order creation failed - invalid response from server");
-      }
-
-      set({
-        recentOrder: newOrder,
-        orders: [...get().orders, newOrder]
-      });
-
-      toast.success(response?.message || "Order placed successfully!");
-      return newOrder;
-    } catch (error: any) {
-
-      const errorMessage = error?.response?.data?.message ||
-        error?.message ||
-        "Failed to create order";
-      toast.error(errorMessage);
-      return null;
+  createOrder: async ({ items, tableCode, seating, customerType, customerName, mobileNumber }) => {
+    if (!items || items.length === 0) {
+      throw new Error("Cannot create order with empty cart");
     }
+
+    const mappedItems = items.map(item => ({
+      menuItemId: item.id,
+      quantity: item.quantity
+    }));
+
+    const response = await createOrder({
+      items: mappedItems,
+      tableCode,
+      customerType,
+      customerName,
+      mobileNumber
+    }, seating);
+
+    // Handle both wrapped { order: ... } and direct order responses
+    const newOrder = response?.order || response;
+
+    if (!newOrder || !newOrder.orderId) {
+      throw new Error("Order creation failed - invalid response from server");
+    }
+
+    set({
+      recentOrder: newOrder,
+      orders: [...get().orders, newOrder]
+    });
+
+    toast.success(response?.message || "Order placed successfully!");
+    return newOrder;
   },
 
   getOrderById: (id: string) => {
@@ -107,8 +100,7 @@ export const useCustomerOrderStore = create<CustomerOrderStore>((set, get) => ({
       }));
 
       toast.success("Order status updated!");
-    } catch (error: any) {
-
+    } catch {
       toast.error("Failed to update order");
     }
   },
@@ -119,7 +111,7 @@ export const useCustomerOrderStore = create<CustomerOrderStore>((set, get) => ({
       if (!res.ok) throw new Error("Failed to fetch orders");
       const data: CustomerOrder[] = await res.json();
       set({ orders: data });
-    } catch (error: any) {
+    } catch (error) {
       console.error(error);
       toast.error("Failed to fetch orders");
     }

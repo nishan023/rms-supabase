@@ -1,5 +1,6 @@
+import type { Prisma } from '@prisma/client';
 import prisma from '../config/prisma.js';
-import { AppError } from '../utils/appError.ts';
+import { AppError } from '../utils/appError.js';
 
 interface PurchaseInput {
     itemName: string;
@@ -81,10 +82,10 @@ export const getInventoryTransactionsService = async (itemId: string) => {
 };
 
 // Helper: Deduct Stock (called by Order Service)
-export const deductStockForOrderService = async (orderId: string, orderItems: any[]) => {
+export const deductStockForOrderService = async (orderId: string, orderItems: { menuItemId: string; quantity: number }[], db: Prisma.TransactionClient = prisma) => {
     for (const item of orderItems) {
         // Find Recipe
-        const recipe = await prisma.itemRecipe.findFirst({
+        const recipe = await db.itemRecipe.findFirst({
             where: { menuItemId: item.menuItemId }
         });
 
@@ -93,13 +94,13 @@ export const deductStockForOrderService = async (orderId: string, orderItems: an
             const deductAmount = recipe.quantityRequired * item.quantity;
 
             // Update Stock
-            await prisma.inventoryItem.update({
+            await db.inventoryItem.update({
                 where: { id: recipe.inventoryItemId },
                 data: { currentStock: { decrement: deductAmount } }
             });
 
             // Record Transaction
-            await prisma.inventoryTransaction.create({
+            await db.inventoryTransaction.create({
                 data: {
                     inventoryItemId: recipe.inventoryItemId,
                     type: 'ORDER_CONSUMPTION',
@@ -112,10 +113,10 @@ export const deductStockForOrderService = async (orderId: string, orderItems: an
 };
 
 // Helper: Restore Stock (called when cancelling or reducing order)
-export const restoreStockForOrderService = async (orderId: string, orderItems: any[]) => {
+export const restoreStockForOrderService = async (orderId: string, orderItems: { menuItemId: string; quantity: number }[], db: Prisma.TransactionClient = prisma) => {
     for (const item of orderItems) {
         // Find Recipe
-        const recipe = await prisma.itemRecipe.findFirst({
+        const recipe = await db.itemRecipe.findFirst({
             where: { menuItemId: item.menuItemId }
         });
 
@@ -124,13 +125,13 @@ export const restoreStockForOrderService = async (orderId: string, orderItems: a
             const restoreAmount = recipe.quantityRequired * item.quantity;
 
             // Update Stock
-            await prisma.inventoryItem.update({
+            await db.inventoryItem.update({
                 where: { id: recipe.inventoryItemId },
                 data: { currentStock: { increment: restoreAmount } }
             });
 
             // Record Transaction
-            await prisma.inventoryTransaction.create({
+            await db.inventoryTransaction.create({
                 data: {
                     inventoryItemId: recipe.inventoryItemId,
                     type: 'ADJUSTMENT',

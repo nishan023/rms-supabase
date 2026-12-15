@@ -7,12 +7,12 @@ export const AdminLayout: React.FC = () => {
     return (
         <div className="flex h-screen bg-gray-50 overflow-hidden">
             {/* Sidebar */}
-            <AdminSidebar/>
+            <div className="hidden lg:flex"><AdminSidebar /></div>
 
             {/* Main Content */}
 
             {/* Page Content */}
-            <main className="flex-1 overflow-y-auto">
+            <main className="min-w-0 flex-1 overflow-y-auto">
                 <Outlet />
             </main>
         </div>

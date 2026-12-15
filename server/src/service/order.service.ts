@@ -1,275 +1,188 @@
-import prisma from '../config/prisma.ts';
-import { AppError } from '../utils/appError.ts';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import prisma from '../config/prisma.js';
+import { AppError } from '../utils/appError.js';
+import { checkoutState, checkSeatingCode, closeSeating, lockTable, startSeating } from './seating.service.js';
+import { deductStockForOrderService, restoreStockForOrderService } from './inventory.service.js';
 
-interface OrderItemInput {
-    menuItemId: string;
-    quantity: number;
-}
+const orderSchema = z.object({
+    customerType: z.enum(['DINE_IN', 'WALK_IN', 'ONLINE']),
+    tableCode: z.string().trim().min(1).max(100).optional(),
+    items: z.array(z.object({
+        menuItemId: z.uuid(),
+        quantity: z.number().int().positive().max(999),
+    })).min(1).max(200),
+    customerName: z.string().trim().max(150).optional(),
+    mobileNumber: z.string().trim().max(32).optional(),
+});
 
-interface CreateOrderInput {
-    tableCode: string;
-    customerType: 'DINE_IN' | 'WALK_IN' | 'ONLINE';
-    items: OrderItemInput[];
-    mobileNumber?: string;
-    customerName?: string;
-}
+// Only the authenticated staff controller may supply the staff variant.
+type OrderAccess = { source: 'guest'; code: string | undefined; version: string | undefined } | { source: 'staff' };
 
-export const createOrUpdateOrderService = async (data: CreateOrderInput) => {
-    const { tableCode, items, mobileNumber, customerName, customerType } = data;
-    let targetTableCode = tableCode;
-
-    // 1. Resolve Customer Account (if mobile number provided)
-    let customerId: string | undefined = undefined;
-    if (mobileNumber) {
-        const customer = await prisma.customer.findUnique({ where: { phoneNumber: mobileNumber } });
-        if (customer) {
-            customerId = customer.id;
-        }
+export async function createOrUpdateOrderService(input: unknown, access: OrderAccess) {
+    const parsed = orderSchema.safeParse(input);
+    if (!parsed.success) throw new AppError('Invalid order. Check the items and quantities.', 400);
+    const { tableCode, items, mobileNumber, customerName, customerType } = parsed.data;
+    if (customerType === 'WALK_IN' && access.source !== 'staff') {
+        throw new AppError('Walk-in orders require staff access.', 403);
+    }
+    if (customerType === 'DINE_IN' ? !tableCode : tableCode !== undefined) {
+        throw new AppError('Only dine-in orders can specify a table.', 400);
     }
 
-    // 2. Intelligent Walk-in Merging
-    if (customerType === 'WALK_IN' && !targetTableCode && (customerId || mobileNumber || customerName)) {
-        // Search for an active order already associated with this customer
-        // We prioritize customerId if found, otherwise name/phone combination
-        const activeWalkInOrder = await prisma.order.findFirst({
-            where: {
-                OR: [
-                    customerId ? { customerId } : {},
-                    mobileNumber ? { customerPhone: mobileNumber } : {},
-                    customerName ? { customerName } : {}
-                ].filter(condition => Object.keys(condition).length > 0),
-                status: { in: ['pending', 'preparing', 'served'] }
-            },
-            include: { table: true }
-        });
-
-        if (activeWalkInOrder) {
-            targetTableCode = activeWalkInOrder.table.tableCode;
-        }
-    }
-
-    if (customerType === 'WALK_IN' && !targetTableCode) {
-        // Generate a new unique virtual table only if no active order found
-        targetTableCode = `WALKIN-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    }
-
-    if (!targetTableCode) {
-        if (customerType === 'ONLINE') {
-            // Generate unique table code for online orders to prevent merging
-            // If phone is provided, use it to group orders for that user, otherwise unique timestamp
-            if (mobileNumber) {
-                targetTableCode = `ONLINE-${mobileNumber}`;
+    const result = await prisma.$transaction(async tx => {
+        let tableId: string;
+        if (customerType === 'DINE_IN') {
+            const target = await tx.table.findUnique({
+                where: { tableCode: tableCode!.toUpperCase() }, select: { id: true },
+            });
+            if (!target) throw new AppError('Table not found.', 404);
+            tableId = target.id;
+        } else {
+            // A name, phone number or virtual table must never select a physical bill.
+            const walkIn = customerType === 'WALK_IN' && (mobileNumber || customerName)
+                ? await tx.order.findFirst({
+                    where: {
+                        status: { in: ['pending', 'preparing', 'served'] },
+                        table: { tableType: 'WALK_IN' },
+                        ...(mobileNumber ? { customerPhone: mobileNumber } : { customerName: customerName! }),
+                    },
+                    select: { tableId: true },
+                }) : null;
+            if (walkIn) {
+                tableId = walkIn.tableId;
             } else {
-                targetTableCode = `ONLINE-${Date.now()}`;
+                const code = customerType === 'ONLINE'
+                    ? `ONLINE-${mobileNumber || randomUUID()}` : `WALKIN-${randomUUID()}`;
+                const virtual = await tx.table.upsert({
+                    where: { tableCode: code }, update: {},
+                    create: { tableCode: code, tableType: customerType, qrToken: randomUUID() },
+                });
+                tableId = virtual.id;
             }
         }
-        else throw new AppError('Table code is required', 400);
-    }
 
-    // 3. Find or Create Table (Virtual if needed)
-    let table = await prisma.table.findUnique({ where: { tableCode: targetTableCode } });
-    if (!table) {
-        if (customerType === 'ONLINE' || customerType === 'WALK_IN') {
-            const { v4: uuidv4 } = await import('uuid');
-            const tableTypeMap: any = {
-                'DINE_IN': 'PHYSICAL',
-                'WALK_IN': 'WALK_IN',
-                'ONLINE': 'ONLINE'
-            };
-
-            table = await prisma.table.create({
-                data: {
-                    tableCode: targetTableCode,
-                    tableType: tableTypeMap[customerType] || 'PHYSICAL',
-                    qrToken: uuidv4(),
-                }
-            });
-        } else {
-            throw new AppError(`Table with code "${targetTableCode}" not found. Please ensure the table is registered in the system.`, 400);
+        let table = await lockTable(tx, tableId);
+        const expectedType = customerType === 'DINE_IN' ? 'PHYSICAL' : customerType;
+        if (!table.isActive || table.tableType !== expectedType) {
+            throw new AppError('This table is unavailable for this type of order.', 403);
         }
-    }
+        const active = await tx.order.findMany({
+            where: { tableId, status: { in: ['pending', 'preparing', 'served'] } },
+            select: { id: true }, take: 2,
+        });
+        if (active.length > 1) throw new AppError('Multiple open bills. Please ask staff for help.', 409);
+        const orderId = active[0]?.id ?? randomUUID();
+        const guestTable = table.tableType === 'PHYSICAL' && access.source === 'guest';
+        if (guestTable) {
+            const state = checkoutState(table, active[0]?.id ?? null);
+            if (state.mode === 'closed') {
+                throw new AppError('Guest ordering has ended for this bill. Please ask staff for help.', 403);
+            }
+            if (!access.code || state.version !== access.version) {
+                throw new AppError('The table changed. Check your group code before ordering.', 403);
+            }
+            if (state.mode === 'create') {
+                table = await startSeating(tx, table, orderId, access.code);
+            } else {
+                const denied = await checkSeatingCode(tx, table, orderId, access.code);
+                if (denied) return denied;
+            }
+        }
 
-    // 4. Check for OPEN (pending/preparing/served) order on this table.
-    const activeStatuses: any[] = ['pending', 'preparing', 'served'];
+        const menu = await tx.menuItem.findMany({
+            where: { id: { in: items.map(item => item.menuItemId) }, isAvailable: true },
+            select: { id: true, price: true },
+        });
+        const prices = new Map(menu.map(item => [item.id, item.price]));
+        if (items.some(item => !prices.has(item.menuItemId))) {
+            throw new AppError('One or more dishes are unavailable. Please refresh the menu.', 409);
+        }
 
-    let order: any = await prisma.order.findFirst({
-        where: {
-            tableId: table.id,
-            status: { in: activeStatuses },
-        },
-        include: { items: true }
-    });
+        const customer = mobileNumber ? await tx.customer.findUnique({
+            where: { phoneNumber: mobileNumber }, select: { id: true },
+        }) : null;
+        const details = {
+            ...(customerName && { customerName }),
+            ...(mobileNumber && { customerPhone: mobileNumber }),
+            ...(customer && { customerId: customer.id }),
+        };
+        const order = active[0]
+            ? await tx.order.update({
+                where: { id: active[0].id },
+                data: { status: 'pending', ...(access.source === 'staff' ? details : {}) },
+            })
+            : await tx.order.create({ data: { id: orderId, tableId, status: 'pending', ...details } });
 
-    // 5. Create or Update
-    if (!order) {
-        order = await prisma.order.create({
-            data: {
-                tableId: table.id,
-                customerId: customerId ?? null,
-                customerName: customerName ?? null,
-                customerPhone: mobileNumber ?? null,
-                status: 'pending',
+        for (const { menuItemId, quantity } of items) {
+            const existing = await tx.orderItem.findFirst({ where: { orderId: order.id, menuItemId } });
+            if (existing) {
+                await tx.orderItem.update({
+                    where: { id: existing.id }, data: { quantity: { increment: quantity } },
+                });
+            } else {
+                await tx.orderItem.create({
+                    data: { orderId: order.id, menuItemId, quantity, priceSnapshot: prices.get(menuItemId)! },
+                });
+            }
+        }
+
+        const lines = await tx.orderItem.findMany({ where: { orderId: order.id } });
+        const totalAmount = lines.reduce((sum, line) => sum + Number(line.priceSnapshot) * line.quantity, 0);
+        await deductStockForOrderService(order.id, items, tx);
+        const full = await tx.order.update({
+            where: { id: order.id }, data: { totalAmount },
+            include: {
+                items: { include: { menuItem: { select: { name: true, price: true } } } },
+                table: { select: { tableCode: true } },
             },
-            include: { items: true }
         });
-    } else {
-        // Update existing order info if provided
-        await prisma.order.update({
-            where: { id: order.id },
-            data: {
-                customerName: customerName ?? order.customerName,
-                customerPhone: mobileNumber ?? order.customerPhone,
-                customerId: customerId ?? order.customerId,
-                // Reset status to pending if it was served or preparing, so admin sees "Start Preparing" again for new items
-                status: (order.status === 'served' || order.status === 'preparing') ? 'pending' : order.status
-            }
-        });
-    }
-
-    if (!order) throw new AppError('Failed to create or retrieve order', 500);
-
-    // Track added items for notification
-    const addedItemsForNotify: { name: string; quantity: number }[] = [];
-
-    // Add Items
-    for (const item of items) {
-        // Fetch price
-        const menuItem = await prisma.menuItem.findUnique({ where: { id: item.menuItemId } });
-        if (!menuItem) continue;
-
-        const price = Number(menuItem.price);
-
-        // Upsert OrderItem: If same item exists in order, increment qty
-        const existingItem = await prisma.orderItem.findFirst({
-            where: { orderId: order.id, menuItemId: item.menuItemId }
-        });
-
-        if (existingItem) {
-            await prisma.orderItem.update({
-                where: { id: existingItem.id },
-                data: { quantity: { increment: item.quantity } }
-            });
-        } else {
-            await prisma.orderItem.create({
-                data: {
-                    orderId: order.id,
-                    menuItemId: item.menuItemId,
-                    quantity: item.quantity,
-                    priceSnapshot: price
-                }
-            });
-        }
-
-        // Add to notification list
-        addedItemsForNotify.push({
-            name: menuItem.name,
-            quantity: item.quantity
-        });
-    }
-
-    // Recalculate total from scratch to ensure accuracy and prevent double counting
-    const allItems = await prisma.orderItem.findMany({
-        where: { orderId: order.id },
-        select: { priceSnapshot: true, quantity: true }
-    });
-
-    const calculatedTotal = allItems.reduce((acc, item) => {
-        return acc + (Number(item.priceSnapshot) * item.quantity);
-    }, 0);
-
-    await prisma.order.update({
-        where: { id: order.id },
-        data: { totalAmount: calculatedTotal }
-    });
-
-    try {
-        await import('./inventory.service.js').then(s => s.deductStockForOrderService(order.id, items));
-    } catch (err) {
-
-    }
-
-
-    // Re-fetch the full order with items and table details to return to the frontend
-    const fullOrder = await prisma.order.findUnique({
-        where: { id: order.id },
-        include: {
-            items: {
-                include: {
-                    menuItem: {
-                        select: {
-                            name: true,
-                            price: true
-                        }
-                    }
-                }
+        return {
+            message: 'Order placed successfully',
+            order: {
+                ...full, orderId: full.id, totalAmount,
+                ...(guestTable && { checkout: checkoutState(table, order.id) }),
             },
-            table: {
-                select: {
-                    tableCode: true
-                }
-            }
+        };
+    }, { timeout: 30000 });
+    if (result instanceof AppError) throw result;
+    return result;
+}
+
+export const getOrderService = async (id: string, code?: string) => {
+    const result = await prisma.$transaction(async tx => {
+        const target = await tx.order.findUnique({ where: { id }, select: { tableId: true } });
+        if (!target) throw new AppError('Order not found', 404);
+        const table = await lockTable(tx, target.tableId);
+        if (table.tableType === 'PHYSICAL') {
+            const denied = await checkSeatingCode(tx, table, id, code);
+            if (denied) return denied;
         }
+        const order = await tx.order.findUnique({
+            where: { id },
+            include: { items: { include: { menuItem: { select: { name: true, price: true, isVeg: true } } } } },
+        });
+        if (!order) throw new AppError('Order not found', 404);
+        if (table.tableType === 'PHYSICAL' && (order.status === 'paid' || order.status === 'cancelled')) {
+            throw new AppError('This bill has been closed.', 403);
+        }
+        return { order };
     });
-
-    if (!fullOrder) throw new AppError('Order not found after creation', 500);
-
-    return {
-        message: 'Order placed successfully',
-        order: {
-            ...fullOrder,
-            orderId: fullOrder.id, // for frontend compatibility
-            totalAmount: Number(fullOrder.totalAmount)
-        }
-    };
-};
-
-export const getOrderService = async (id: string) => {
-    const order = await prisma.order.findUnique({
-        where: { id },
-        include: {
-            items: {
-                include: {
-                    menuItem: {
-                        select: {
-                            name: true,
-                            price: true,
-                            isVeg: true
-                        }
-                    }
-                }
-            }
-        }
-    });
-
-    if (!order) throw new AppError('Order not found', 404);
-
-    return { order };
+    if (result instanceof AppError) throw result;
+    return result;
 };
 
 export const cancelOrderService = async (orderId: string) => {
-    const order = await prisma.order.findUnique({
-        where: { id: orderId },
-        include: { items: true }
+    return prisma.$transaction(async tx => {
+        const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: true } });
+        if (!order) throw new AppError('Order not found', 404);
+        await closeSeating(tx, order);
+        await restoreStockForOrderService(order.id, order.items, tx);
+        const cancelled = await tx.order.update({
+            where: { id: orderId }, data: { status: 'cancelled' }, include: { items: true },
+        });
+        return { message: 'Order cancelled successfully', order: cancelled };
     });
-
-    if (!order) throw new AppError('Order not found', 404);
-    if (order.status === 'cancelled') throw new AppError('Order is already cancelled', 400);
-
-    // Restore inventory
-    try {
-        await import('./inventory.service.js').then(s => s.restoreStockForOrderService(order.id, order.items));
-    } catch (err) {
-
-    }
-
-    const cancelledOrder = await prisma.order.update({
-        where: { id: orderId },
-        data: { status: 'cancelled' },
-        include: { items: true }
-    });
-
-
-    return { message: 'Order cancelled successfully', order: cancelledOrder };
 };
 
 export const updateOrderItemQuantityService = async (orderId: string, menuItemId: string, action: 'increment' | 'decrement') => {

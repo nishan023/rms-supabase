@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { useCustomerCartStore } from '../../store/useCustomerCartStore';
 import { useCustomerOrderStore, type CustomerOrder } from '../../store/useCustomerOrderStore';
 import { toast } from 'react-hot-toast';
+import MenuPhoto from '../common/MenuPhoto';
 
 interface CartSidebarProps {
   setShowCart: (show: boolean) => void;
@@ -67,9 +68,9 @@ const CartSidebar: React.FC<CartSidebarProps> = ({
         setShowCart(false);
         navigate(`/order-success/${order.orderId}`);
       }
-    } catch (err: any) {
+    } catch (err) {
       console.error('Checkout failed:', err);
-      toast.error(err?.message || 'Checkout failed');
+      toast.error(err instanceof Error ? err.message : 'Checkout failed');
     } finally {
       setLoading(false);
     }
@@ -131,7 +132,7 @@ const CartSidebar: React.FC<CartSidebarProps> = ({
                   key={item.id}
                   className="flex items-center gap-4 p-4 bg-gray-50 rounded-lg border border-gray-200"
                 >
-                  <div className="text-3xl lg:text-4xl">{item.image}</div>
+                  <MenuPhoto src={item.image} className="w-14 h-14 rounded-lg" />
                   <div className="flex-1 min-w-0">
                     <h4 className="font-semibold text-sm lg:text-base truncate">
                       {item.name}

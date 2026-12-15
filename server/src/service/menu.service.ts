@@ -1,6 +1,7 @@
 import type { Department } from '@prisma/client';
-import prisma from '../config/prisma.ts';
-import { AppError } from '../utils/appError.ts';
+import prisma from '../config/prisma.js';
+import { AppError } from '../utils/appError.js';
+import { catalog, normalizeName, withMenuDetails } from '../menu/catalog.js';
 
 export const getPublicMenuService = async () => {
     const categories = await prisma.menuCategory.findMany({
@@ -25,12 +26,24 @@ export const getPublicMenuService = async () => {
         },
     });
 
+    const rank = (category: { id: string; name: string }) => {
+        const index = catalog.findIndex(section => section.id === category.id ||
+            normalizeName(section.name) === normalizeName(category.name));
+        return index === -1 ? catalog.length : index;
+    };
+
     return {
-        menu: categories.map(category => ({
-            categoryId: category.id,
-            categoryName: category.name,
-            items: category.items,
-        })),
+        menu: categories.sort((a, b) => rank(a) - rank(b)).map(category => {
+            const items = category.items.map(withMenuDetails);
+            const cover = catalog[rank(category)]?.items[0]?.image;
+            const photos = items.flatMap(item => 'image' in item ? [item.image] : []);
+            return {
+                categoryId: category.id,
+                categoryName: category.name,
+                image: cover && photos.includes(cover) ? cover : photos[0],
+                items,
+            };
+        }),
     };
 };
 
@@ -76,7 +89,7 @@ export const createMenuItemService = async (data: {
 
     return {
         message: 'Menu item created successfully',
-        menuItem,
+        menuItem: withMenuDetails(menuItem),
     };
 };
 
@@ -136,7 +149,7 @@ export const updateMenuItemService = async (
 
     return {
         message: 'Menu item updated successfully',
-        menuItem: updatedItem,
+        menuItem: withMenuDetails(updatedItem),
     };
 };
 

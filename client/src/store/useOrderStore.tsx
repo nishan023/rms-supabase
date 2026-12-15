@@ -1,10 +1,18 @@
 import { create } from 'zustand';
-import { createOrder, getOrders, preparingOrder, serveOrder, getOrderHistory } from '../api/orders';
+import { createStaffOrder, getOrders, preparingOrder, serveOrder, getOrderHistory } from '../api/orders';
 import api from '../api/axios';
+import { isAxiosError } from 'axios';
 import { supabase } from '../api/supabaseClient';
 import toast from 'react-hot-toast';
 import { Bell, ClipboardCheck, XCircle } from 'lucide-react';
 import type { Order, OrderStatus } from '../types/order';
+
+type WalkInOrder = {
+    customerName: string;
+    mobileNumber?: string;
+    items: { id: string; quantity?: number }[];
+};
+type ReceivedOrder = Order & { _id?: string; tableCode?: string };
 
 interface OrderStore {
     orders: Order[];
@@ -15,8 +23,8 @@ interface OrderStore {
     isLoading: boolean;
     error: string | null;
     isHistoryMode: boolean;
-    historyCreditTransactions: any[];
-    historyDebtSettlements: any[];
+    historyCreditTransactions: { id: string; amount: number | string; createdAt: string }[];
+    historyDebtSettlements: { id: string; amount: number | string; createdAt: string }[];
 
     fetchOrders: () => Promise<void>;
     fetchHistory: () => Promise<void>;
@@ -28,7 +36,7 @@ interface OrderStore {
     setSearchQuery: (query: string) => void;
     getFilteredOrders: () => Order[];
     getOrderById: (id: string) => Order | null;
-    addOrder: (order: any) => Promise<void>;
+    addOrder: (order: WalkInOrder) => Promise<void>;
     updateOrder: (orderId: string, updates: Partial<Order>) => void;
     initializeRealtime: () => () => void;
     setIsHistoryMode: (isHistory: boolean) => void;
@@ -51,7 +59,7 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
         try {
             const data = await getOrders();
 
-            const ordersWithDefaults = (data.orders || data || []).map((order: any) => ({
+            const ordersWithDefaults = (data.orders || data || []).map((order: ReceivedOrder): Order => ({
                 ...order,
                 id: order.id || order._id || `order-${Date.now()}-${Math.random()}`,
                 status: order.status || 'pending',
@@ -60,7 +68,11 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
                 tableNumber: order.table?.tableCode || order.tableNumber || (order.tableCode ? order.tableCode : undefined)
             }));
 
-            set({ orders: ordersWithDefaults, isLoading: false });
+            set(state => ({
+                orders: ordersWithDefaults,
+                isLoading: false,
+                currentOrder: ordersWithDefaults.find((order: Order) => order.id === state.currentOrder?.id) ?? state.currentOrder,
+            }));
         } catch (error) {
             console.error('Error fetching orders:', error);
             set({
@@ -75,7 +87,7 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
         set({ isLoading: true, error: null });
         try {
             const data = await getOrderHistory();
-            const historyWithDefaults = (data.orders || data || []).map((order: any) => ({
+            const historyWithDefaults = (data.orders || data || []).map((order: ReceivedOrder): Order => ({
                 ...order,
                 id: order.id || order._id || `order-history-${Date.now()}`,
                 status: 'paid',
@@ -104,19 +116,19 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
         }
     },
 
-    addOrder: async (order: any) => {
+    addOrder: async (order) => {
         const payload = {
             customerType: "WALK_IN" as const,
             customerName: order.customerName,
-            customerPhone: order.mobileNumber,
-            items: order.items.map((item: any) => ({
+            mobileNumber: order.mobileNumber,
+            items: order.items.map(item => ({
                 menuItemId: item?.id,
                 quantity: item.quantity ?? 1,
             })),
         };
 
         try {
-            const response = await createOrder(payload);
+            const response = await createStaffOrder(payload);
             const newOrder = response.order || response;
 
             // Map the new order to match the store's expected format
@@ -128,8 +140,8 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
             set((state) => ({
                 orders: [mappedOrder, ...state.orders]
             }));
-        } catch (error: any) {
-            toast.error(error?.message || "Failed to place order.");
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Failed to place order.');
             throw error;
         }
     },
@@ -142,7 +154,7 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
             .on(
                 'postgres_changes',
                 { event: 'INSERT', schema: 'public', table: 'orders' },
-                async (payload: any) => {
+                async payload => {
                     if (!get().isHistoryMode) fetchOrders();
 
                     const tableId = payload.new.tableId || payload.new.table_id || payload.new.tableid;
@@ -166,7 +178,7 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
             .on(
                 'postgres_changes',
                 { event: 'UPDATE', schema: 'public', table: 'orders' },
-                async (payload: any) => {
+                async payload => {
 
                     const oldStatus = payload.old?.status;
                     const newStatus = payload.new?.status;
@@ -185,7 +197,7 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
             .on(
                 'postgres_changes',
                 { event: 'INSERT', schema: 'public', table: 'order_items' },
-                async (payload: any) => {
+                async payload => {
                     // Refresh orders to show the new item in the list/modal
                     if (!get().isHistoryMode) fetchOrders();
 
@@ -284,8 +296,8 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
                 orders: state.orders.map(o => o.id === orderId ? { ...o, status: 'cancelled' } : o)
             }));
             toast.success('Order cancelled successfully');
-        } catch (error: any) {
-            toast.error(error?.response?.data?.message || 'Failed to cancel order');
+        } catch (error) {
+            toast.error(isAxiosError(error) && error.response?.data?.message || 'Failed to cancel order');
         }
     },
 
@@ -311,8 +323,8 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
                 get().fetchOrders();
             }
 
-        } catch (error: any) {
-            toast.error(error?.response?.data?.message || 'Failed to update item quantity');
+        } catch (error) {
+            toast.error(isAxiosError(error) && error.response?.data?.message || 'Failed to update item quantity');
         }
     },
 
@@ -332,9 +344,7 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
         const { orders, historyOrders, selectedStatus, searchQuery, isHistoryMode } = get();
 
         // Separate History (Paid) from Active Management
-        let baseOrders = isHistoryMode ? historyOrders : orders;
-
-        let filtered = baseOrders;
+        let filtered = isHistoryMode ? historyOrders : orders;
 
         // Filter by status tabs
         if (selectedStatus !== 'all' && !isHistoryMode) {

@@ -385,6 +385,7 @@ const AdminOrdersView = () => {
 
             {/* Order Details Modal */}
             <ViewOrderDetailsModal
+                key={currentOrder?.id}
                 isOpen={!!currentOrder}
                 order={currentOrder}
                 onClose={() => setCurrentOrder(null)}

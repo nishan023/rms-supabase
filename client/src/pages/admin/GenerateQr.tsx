@@ -1,5 +1,8 @@
 import { useState, useEffect } from "react";
-import { Plus, QrCode, Trash2, Save, X } from "lucide-react";
+import { Plus, QrCode, Trash2, Save, X, KeyRound } from "lucide-react";
+import { isAxiosError } from "axios";
+import SeatingDialog from "../../components/admin/SeatingDialog";
+import ToggleSideBar from "../../components/admin/ToggleSideBar";
 import { getAllTablesApi, createTableApi, generateQrApi, deleteTableApi } from "../../api/admin";
 import QrDownloadModal from "../../components/admin/QrDownloadModal";
 import FullscreenLoader from "../../components/common/FullscreenLoader";
@@ -28,6 +31,7 @@ const GenerateQr = () => {
   });
   const [qrImage, setQrImage] = useState<string | null>(null);
   const [selectedTable, setSelectedTable] = useState("");
+  const [seating, setSeating] = useState<Table | null>(null);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -38,62 +42,30 @@ const GenerateQr = () => {
   const [isAdding, setIsAdding] = useState(false);
   const [newTableName, setNewTableName] = useState("");
 
-  // Fetch all tables on mount
   useEffect(() => {
-    fetchTables();
-  }, []);
-
-  const fetchTables = async () => {
-    try {
-      setLoading(true);
-      const data = await getAllTablesApi();
-      setTables(data.tables);
-
-      // Check for defaults after fetching
-      await checkAndCreateDefaults(data.tables);
-    } catch (error) {
-
-
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const checkAndCreateDefaults = async (currentTables: GroupedTables) => {
-    const physicalTables = currentTables.PHYSICAL || [];
-
-    const tTables = physicalTables.filter(t => t.tableCode.startsWith('T'));
-    const cTables = physicalTables.filter(t => t.tableCode.startsWith('C'));
-    const oTables = physicalTables.filter(t => t.tableCode.startsWith('O'));
-
-    const commands: Promise<any>[] = [];
-
-    // Helper to create range
-    const ensureDefaults = (existing: Table[], prefix: string, count: number) => {
-      for (let i = 1; i <= count; i++) {
-        const code = `${prefix}${i}`;
-        if (!existing.find(t => t.tableCode === code)) {
-          // We push a promise to create it
-          commands.push(createTableApi("PHYSICAL", code));
-        }
-      }
-    };
-
-    ensureDefaults(tTables, 'T', 4);
-    ensureDefaults(cTables, 'C', 4);
-    ensureDefaults(oTables, 'O', 4);
-
-    if (commands.length > 0) {
+    let cancelled = false;
+    async function loadTables() {
       try {
-        await Promise.all(commands);
-        // Refresh silently
-        const newData = await getAllTablesApi();
-        setTables(newData.tables);
-      } catch (err) {
-        console.error("Error creating defaults", err);
+        setLoading(true);
+        let data = await getAllTablesApi();
+        if (cancelled) return;
+        const existing = new Set(data.tables.PHYSICAL.map((table: Table) => table.tableCode));
+        const defaults = ['T', 'C', 'O'].flatMap(prefix => [1, 2, 3, 4].map(n => prefix + n));
+        const missing = defaults.filter(code => !existing.has(code));
+        if (missing.length) {
+          await Promise.all(missing.map(code => createTableApi('PHYSICAL', code)));
+          data = await getAllTablesApi();
+        }
+        if (!cancelled) setTables(data.tables);
+      } catch {
+        if (!cancelled) toast.error('Unable to load tables.');
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     }
-  };
+    void loadTables();
+    return () => { cancelled = true; };
+  }, []);
 
   const handleTableSelect = async (tableCode: string) => {
     try {
@@ -144,9 +116,9 @@ const GenerateQr = () => {
       setSelectedTable(data.table.tableCode);
       setQrImage(cleanQrImage);
       setOpen(true);
-    } catch (error: any) {
+    } catch (error) {
       console.error("Failed to create table", error);
-      toast.error(error?.response?.data?.message || "Failed to create table");
+      toast.error(isAxiosError(error) && error.response?.data?.message || "Failed to create table");
     } finally {
       setLoading(false);
     }
@@ -165,9 +137,9 @@ const GenerateQr = () => {
       const data = await getAllTablesApi();
       setTables(data.tables);
       toast.success(`${tableCode} deleted successfully`);
-    } catch (error: any) {
+    } catch (error) {
       console.error("Failed to delete table", error);
-      toast.error(error?.response?.data?.message || "Failed to delete table");
+      toast.error(isAxiosError(error) && error.response?.data?.message || "Failed to delete table");
     } finally {
       setLoading(false);
     }
@@ -188,12 +160,15 @@ const GenerateQr = () => {
   const currentList = tables.PHYSICAL.filter(t => t.tableCode.toUpperCase().startsWith(currentTabDetails.prefix));
 
   return (
-    <div className="relative p-6 max-w-7xl mx-auto min-h-screen bg-gray-50">
+    <div className="relative p-4 sm:p-6 max-w-7xl mx-auto min-h-screen bg-slate-50">
       {loading && <FullscreenLoader text="Processing..." />}
 
       <div className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">Generate QR Codes</h1>
-        <p className="text-gray-600">Manage QR codes for tables, cabins, and outside seating.</p>
+        <div className="flex items-center gap-3 mb-2">
+          <ToggleSideBar />
+          <h1 className="text-2xl font-semibold text-slate-900">Tables &amp; QR codes</h1>
+        </div>
+        <p className="text-sm text-slate-600">Guests choose a group code with their first order. Check its expiry or invalidate it here.</p>
       </div>
 
       {/* Tabs Header */}
@@ -272,28 +247,29 @@ const GenerateQr = () => {
             <p className="text-gray-500 mb-6">Create your first QR code for {currentTabDetails.title.toLowerCase()}.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
             {currentList.map((table) => (
               <div
                 key={table.id}
-                className="group relative bg-white rounded-xl shadow-sm hover:shadow-xl transition-all border border-gray-100 overflow-hidden"
+                className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200"
               >
+                <div className="flex justify-between items-center mb-4">
+                  <span className="font-semibold text-xl text-slate-900">{table.tableCode}</span>
+                  <button aria-label={`Delete ${table.tableCode}`} onClick={e => handleDeleteTable(table.id, table.tableCode, e)}
+                    className="text-slate-400 hover:text-red-700 p-1.5">
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+                <button disabled={!table.isActive} aria-label={`Group code for ${table.tableCode}`} onClick={() => setSeating(table)}
+                  className="flex items-center justify-center w-full bg-brand disabled:opacity-50 hover:bg-brand-dark text-white rounded-lg gap-2 text-sm py-2.5 font-medium">
+                  <KeyRound size={16} className="hidden sm:block" /> {table.isActive ? 'Group code' : 'Inactive'}
+                </button>
                 <button
                   onClick={() => handleTableSelect(table.tableCode)}
-                  className="w-full p-6 flex flex-col items-center justify-center gap-3 h-full"
+                  aria-label={`Show QR for ${table.tableCode}`}
+                  className="w-full mt-2 py-2 flex items-center justify-center gap-2 text-sm text-brand font-medium hover:bg-slate-50 rounded-lg"
                 >
-                  <div className="w-16 h-16 bg-blue-50 rounded-full flex items-center justify-center text-[#16516f] group-hover:bg-[#16516f] group-hover:text-white transition-colors">
-                    <QrCode className="w-8 h-8" />
-                  </div>
-                  <span className="font-bold text-2xl text-gray-800">{table.tableCode}</span>
-                </button>
-
-                <button
-                  onClick={(e) => handleDeleteTable(table.id, table.tableCode, e)}
-                  className="absolute top-2 right-2 p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all opacity-0 group-hover:opacity-100"
-                  title="Delete"
-                >
-                  <Trash2 className="w-4 h-4" />
+                  <QrCode size={16} /> Show QR
                 </button>
               </div>
             ))}
@@ -301,6 +277,7 @@ const GenerateQr = () => {
         )}
       </div>
 
+      {seating && <SeatingDialog table={seating} onClose={() => setSeating(null)} />}
       {qrImage && (
         <QrDownloadModal
           open={open}

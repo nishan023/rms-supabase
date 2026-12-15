@@ -1,8 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { AppError } from '../utils/appError.ts';
-import prisma from '../config/prisma.ts';
-import { config } from '../config/env.ts';
+import { AppError } from '../utils/appError.js';
+import prisma from '../config/prisma.js';
+import { config } from '../config/env.js';
 
 interface JwtPayload {
   userId: string;

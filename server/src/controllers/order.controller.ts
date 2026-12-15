@@ -1,10 +1,21 @@
 import type { Request, Response, NextFunction } from 'express';
-import * as orderService from '../service/order.service.ts';
+import * as orderService from '../service/order.service.js';
 
 export const createOrder = async (req: Request, res: Response, next: NextFunction) => {
     try {
 
-        const result = await orderService.createOrUpdateOrderService(req.body);
+        const result = await orderService.createOrUpdateOrderService(req.body, {
+            source: 'guest', code: req.get('X-Seating-Code'), version: req.get('X-Seating-Version'),
+        });
+        res.set('Cache-Control', 'no-store').status(201).json(result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const createStaffOrder = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const result = await orderService.createOrUpdateOrderService(req.body, { source: 'staff' });
         res.status(201).json(result);
     } catch (error) {
         next(error);
@@ -15,8 +26,8 @@ export const getOrder = async (req: Request, res: Response, next: NextFunction) 
     try {
         const { id } = req.params;
         if (!id || typeof id !== 'string') throw new Error('Order ID is required');
-        const result = await orderService.getOrderService(id);
-        res.status(200).json(result);
+        const result = await orderService.getOrderService(id, req.get('X-Seating-Code'));
+        res.set('Cache-Control', 'no-store').status(200).json(result);
     } catch (error) {
         next(error);
     }

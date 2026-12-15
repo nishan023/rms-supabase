@@ -1,8 +1,9 @@
-import prisma from '../config/prisma.ts';
+import prisma from '../config/prisma.js';
 import QRCode from 'qrcode';
 import { v4 as uuidv4 } from 'uuid';
-import { AppError } from '../utils/appError.ts';
+import { AppError } from '../utils/appError.js';
 import { TableType } from '@prisma/client';
+import { checkoutState } from './seating.service.js';
 
 // Helper function to extract prefix and number from table code (e.g., "T05" -> ["T", 5])
 const parseTableCode = (code: string): { prefix: string; number: number } | null => {
@@ -164,7 +165,6 @@ export const generateQRService = async ({ tableCode, tableType }: { tableCode?: 
         table: {
             id: table.id,
             tableCode: table.tableCode,
-            qrToken: table.qrToken,
             qrCodeData: qrData,
             qrImage,
         },
@@ -174,17 +174,23 @@ export const generateQRService = async ({ tableCode, tableType }: { tableCode?: 
 export const getTableInfoService = async (tableCode: string) => {
     if (!tableCode) throw new AppError('Table ID/Code is required', 400);
 
-    // Try finding by tableCode first
-    const table = await prisma.table.findUnique({
+    const row = await prisma.table.findUnique({
         where: { tableCode },
+        include: {
+            orders: {
+                where: { status: { in: ['pending', 'preparing', 'served'] } },
+                select: { id: true }, take: 2,
+            },
+        },
     });
 
-    if (!table) throw new AppError(`Table with code '${tableCode}' not found`, 404);
-
-    if (!table.isActive) throw new AppError('Table is currently inactive', 400);
+    if (!row) throw new AppError('Table not found.', 404);
+    if (!row.isActive) throw new AppError('Table is currently inactive', 400);
+    if (row.orders.length > 1) throw new AppError('Multiple open bills. Please ask staff for help.', 409);
 
     return {
-        table,
+        table: { id: row.id, tableCode: row.tableCode, tableType: row.tableType, isActive: row.isActive },
+        checkout: checkoutState(row, row.orders[0]?.id ?? null),
     };
 };
 
@@ -218,5 +224,5 @@ export const initVirtualTableService = async (data: { type: TableType; identifie
         });
     }
 
-    return { table };
+    return { table: { id: table.id, tableCode: table.tableCode, tableType: table.tableType, isActive: table.isActive } };
 };

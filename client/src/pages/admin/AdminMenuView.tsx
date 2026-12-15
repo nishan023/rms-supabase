@@ -1,320 +1,261 @@
-import React, { useEffect, useState } from "react";
-import { Plus, Search, Trash2, ToggleLeft, ToggleRight, Star, X } from "lucide-react";
-import ToggleSideBar from "../../components/admin/ToggleSideBar";
-import EditMenuItemModal from "../../components/admin/EditMenuItemModal";
-import ConfirmModal from "../../components/common/ConfirmModal";
-import type { MenuItem } from "../../types/menu";
-import { useMenuStore } from "../../store/useMenuStore";
-import { useNavigate } from "react-router-dom";
+import { useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { FolderPlus, LayoutGrid, List, Pencil, Plus, Star, Trash2 } from 'lucide-react';
+import { isAxiosError } from 'axios';
+import toast from 'react-hot-toast';
+import ToggleSideBar from '../../components/admin/ToggleSideBar';
+import EditMenuItemModal from '../../components/admin/EditMenuItemModal';
+import ConfirmModal from '../../components/common/ConfirmModal';
+import MenuPhoto, { DietMark } from '../../components/common/MenuPhoto';
+import MenuSearch from '../../components/common/MenuSearch';
+import MenuStatus from '../../components/common/MenuStatus';
+import { useMenu } from '../../components/common/useMenu';
+import { useMenuStore } from '../../store/useMenuStore';
+import type { MenuItem } from '../../types/menu';
 
-const AdminMenuView: React.FC = () => {
-  const navigate = useNavigate();
+const layouts = [
+  { value: 'list', label: 'List', icon: List },
+  { value: 'tiles', label: 'Tiles', icon: LayoutGrid },
+] as const;
+type Layout = typeof layouts[number]['value'];
+const layoutKey = 'rms.admin.menu.layout';
 
-  const {
-    getFilteredItems,
-    categories,
-    selectedCategory,
-    searchQuery,
-    setSearchQuery,
-    setSelectedCategory,
-    deleteMenuItem,
-    toggleAvailability,
-    fetchAll,
-    toggleSpecial,
-    addCategory,
-  } = useMenuStore();
+function savedLayout(): Layout {
+  try {
+    return localStorage.getItem(layoutKey) === 'tiles' ? 'tiles' : 'list';
+  } catch {
+    return 'list';
+  }
+}
 
-  useEffect(() => {
-    fetchAll();
-  }, []);
+export default function AdminMenuView() {
+  const { categories, items, filtered, search, setSearch, category, setCategory, status, retry } = useMenu();
+  const { toggleAvailability, toggleSpecial, addCategory, deleteMenuItem } = useMenuStore();
+  const [editing, setEditing] = useState<MenuItem | null>(null);
+  const [deleting, setDeleting] = useState<MenuItem | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState('');
+  const [layout, setLayout] = useState<Layout>(savedLayout);
+  const categoryDialog = useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState('');
+  const [categoryError, setCategoryError] = useState('');
 
-  const menuItems = getFilteredItems();
+  const visible = filtered.filter(item => {
+    if (filter === 'special') return item.isSpecial;
+    if (filter === 'available') return item.isAvailable;
+    if (filter === 'unavailable') return !item.isAvailable;
+    return true;
+  });
 
-  const [editItem, setEditItem] = useState<MenuItem | null>(null);
-  const [showCategoryModal, setShowCategoryModal] = useState(false);
-  const [newCategoryName, setNewCategoryName] = useState("");
-  const [isAddingCategory, setIsAddingCategory] = useState(false);
-
-  // Custom delete state
-  const [itemToDelete, setItemToDelete] = useState<MenuItem | null>(null);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
-
-  const handleAddCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCategoryName.trim()) return;
-    setIsAddingCategory(true);
-    await addCategory(newCategoryName);
-    setNewCategoryName("");
-    setShowCategoryModal(false);
-    setIsAddingCategory(false);
-  };
-
-  const handleDeleteClick = (item: MenuItem) => {
-    setItemToDelete(item);
-    setShowDeleteConfirm(true);
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!itemToDelete) return;
-    setIsDeleting(true);
+  function changeLayout(next: Layout) {
+    setLayout(next);
     try {
-      await deleteMenuItem(itemToDelete.id);
-      setShowDeleteConfirm(false);
-      setItemToDelete(null);
-    } finally {
-      setIsDeleting(false);
+      localStorage.setItem(layoutKey, next);
+    } catch {
+      // Keep switching available when the browser blocks storage.
     }
-  };
+  }
 
-  // Helper to pretty-print department
-  const getDepartmentLabel = (department?: string) => {
-    if (!department) return "";
-    // You may want to show a friendlier label here instead of uppercase.
-    // E.g., KITCHEN -> Kitchen, DRINKS -> Drinks, etc
-    return department.charAt(0).toUpperCase() + department.slice(1).toLowerCase();
-  };
+  function renderSpecial(item: MenuItem) {
+    return (
+      <button className="block mx-auto p-2 rounded-lg hover:bg-orange-50" aria-label={`Special for ${item.name}`} aria-pressed={item.isSpecial}
+        title={item.isSpecial ? 'Remove from specials' : 'Mark as special'} onClick={() => toggleSpecial(item.id, !item.isSpecial)}>
+        <Star size={19} className={item.isSpecial ? 'fill-amber-400 text-amber-500' : 'text-slate-400'} />
+      </button>
+    );
+  }
 
-  // Handler to clear search
-  const handleClearSearch = () => {
-    setSearchQuery("");
-  };
+  function renderAvailability(item: MenuItem) {
+    return (
+      <button role="switch" aria-checked={item.isAvailable} aria-label={`Availability of ${item.name}`}
+        title={item.isAvailable ? 'Mark unavailable' : 'Mark available'}
+        onClick={() => toggleAvailability(item.id, !item.isAvailable)} className="inline-flex items-center gap-2 p-1">
+        <span className={`block w-9 h-[22px] rounded-full p-[3px] ${item.isAvailable ? 'bg-green-600' : 'bg-slate-300'}`}>
+          <span className={`block h-4 w-4 bg-white rounded-full transition-transform ${item.isAvailable ? 'translate-x-[14px]' : ''}`} />
+        </span>
+        <span className={`text-xs ${layout === 'list' ? 'md:hidden' : 'hidden [@container(min-width:216px)]:inline'}`}>
+          {item.isAvailable ? 'Available' : 'Unavailable'}
+        </span>
+      </button>
+    );
+  }
+
+  function renderActions(item: MenuItem) {
+    return (
+      <>
+        <button className="p-2 text-slate-500 hover:bg-slate-100 hover:text-brand rounded-md" aria-label={`Edit ${item.name}`} onClick={() => setEditing(item)}><Pencil size={16} /></button>
+        <button className="p-2 text-slate-500 hover:bg-red-50 hover:text-red-700 rounded-md" aria-label={`Delete ${item.name}`} onClick={() => setDeleting(item)}><Trash2 size={16} /></button>
+      </>
+    );
+  }
+
+  async function createCategory(e: FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setCategoryError('');
+    setBusy(true);
+    try {
+      await addCategory(name.trim());
+      categoryDialog.current?.close();
+      setName('');
+    } catch (error) {
+      setCategoryError(isAxiosError(error) && error.response?.data?.message || 'Unable to add category.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    setBusy(true);
+    try {
+      await deleteMenuItem(deleting.id);
+      setDeleting(null);
+    } catch (error) {
+      toast.error(isAxiosError(error) && error.response?.data?.message || 'Could not delete this item.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <div className="flex flex-col h-screen bg-gray-50 overflow-hidden">
-      {/* HEADER */}
-      <header className="bg-white border-b px-4 lg:px-8 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-4">
+    <div className="h-dvh flex flex-col bg-slate-50 text-slate-900">
+      <header className="bg-white border-b px-4 sm:px-7 min-h-[78px] py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
           <ToggleSideBar />
-          <h1 className="text-xl lg:text-2xl font-bold">Menu Management</h1>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Menu</h1>
         </div>
-
-        <div className="flex gap-2">
-          <button
-            onClick={() => setShowCategoryModal(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg font-semibold hover:bg-gray-200"
-          >
-            <Plus className="w-4 h-4" />
-            <span className="hidden sm:inline">Add Category</span>
+        <div className="flex gap-2 text-sm font-medium">
+          <button aria-label="Add category" onClick={() => categoryDialog.current?.showModal()} className="flex gap-2 items-center rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-2.5">
+            <FolderPlus size={16} /><span className="hidden sm:inline">Add category</span><span className="hidden min-[370px]:inline sm:!hidden">Category</span>
           </button>
-          <button
-            onClick={() => navigate("/admin/menu/add")}
-            className="flex items-center gap-2 px-4 py-2 bg-orange-600 text-white rounded-lg font-semibold hover:bg-orange-700"
-          >
-            <Plus className="w-4 h-4" />
-            <span className="hidden sm:inline">Add Item</span>
-          </button>
+          <Link to="/admin/menu/add" className="flex items-center gap-1.5 px-3 py-2.5 bg-orange-600 hover:bg-orange-700 text-white rounded-lg">
+            <Plus size={17} /> Add item
+          </Link>
         </div>
       </header>
-
-      {/* MAIN */}
-      <main className="flex-1 overflow-y-auto p-4 lg:p-8">
-        {/* SEARCH & FILTER */}
-        <div className="bg-white rounded-xl shadow-sm p-4 mb-6 flex flex-col sm:flex-row gap-4">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400 pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search menu items..."
-              className="w-full pl-10 pr-10 py-2.5 border rounded-lg focus:ring-2 focus:ring-orange-500 outline-none"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={handleClearSearch}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 focus:outline-none"
-                tabIndex={0}
-                style={{
-                  background: "none",
-                  border: "none",
-                  padding: 0,
-                  margin: 0,
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center"
-                }}
-              >
-                <X className="w-5 h-5" />
-              </button>
-            )}
+      <section className="flex-1 min-h-0 overflow-auto px-4 py-5 sm:px-7 sm:py-6">
+        <div className="flex flex-col md:flex-row md:items-center gap-3 mb-3">
+          <MenuSearch value={search} onChange={setSearch} />
+          <div className="grid grid-cols-2 gap-3 text-sm">
+            <select aria-label="Category" className="min-w-0 md:max-w-52 px-3 h-11 bg-white border border-slate-200 rounded-lg outline-brand" value={category} onChange={e => setCategory(e.target.value)}>
+              <option value="">All categories</option>
+              {categories.map(c => <option value={c.categoryName} key={c.categoryId}>{c.categoryName}</option>)}
+            </select>
+            <select aria-label="Availability and specials" className="min-w-0 px-3 h-11 bg-white border border-slate-200 rounded-lg outline-brand" value={filter} onChange={e => setFilter(e.target.value)}>
+              <option value="">All items</option>
+              <option value="available">Available</option>
+              <option value="unavailable">Unavailable</option>
+              <option value="special">Today’s specials</option>
+            </select>
           </div>
-
-          <select
-            className="cursor-pointer px-4 py-2.5 border rounded-lg focus:ring-2 focus:ring-orange-500 outline-none bg-white text-gray-700 font-semibold"
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-          >
-            <option value="All">All</option>
-            {categories.map((cat) => (
-              <option key={cat.categoryId} value={cat.categoryName}>
-                {cat.categoryName}
-              </option>
-            ))}
-          </select>
         </div>
-
-        {/* MENU GRID */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
-          {menuItems.map((item) => (
-            <div
-              key={item.id}
-              className="bg-white rounded-xl shadow-sm p-6 hover:shadow-md transition-shadow"
-            >
-              <div className="flex items-start justify-between mb-4">
-                <div className="flex items-start gap-4">
-                  <div className="text-4xl">
-                    {typeof item.image === "string" && item.image.startsWith("blob")
-                      ? <img src={item.image} alt={item.name} className="w-14 h-14 object-cover rounded-lg" />
-                      : item.image}
+        <div className="flex items-center justify-between text-sm text-slate-500 mb-3 gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:gap-3">
+            <span><strong className="font-semibold text-slate-900">{visible.length}</strong> of {items.length} items</span>
+            <span className="text-xs sm:text-sm sm:border-l sm:pl-3">{items.filter(item => item.isAvailable).length} available · {items.filter(item => item.isSpecial).length} specials</span>
+          </div>
+          <div role="group" aria-label="Menu layout" className="inline-flex shrink-0 gap-1 rounded-lg border border-slate-200 bg-white p-1">
+            {layouts.map(({ value, label, icon: Icon }) => (
+              <button key={value} aria-pressed={layout === value} onClick={() => changeLayout(value)}
+                className="flex items-center gap-1.5 rounded-md px-2 sm:px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-100 aria-pressed:bg-brand aria-pressed:text-white">
+                <Icon size={16} aria-hidden />{label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {status !== 'ready' || !visible.length ? (
+          <div className="bg-white rounded-xl border border-slate-200">
+            <MenuStatus status={status} retry={retry} empty={!visible.length} />
+          </div>
+        ) : layout === 'tiles' ? (
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 xl:gap-4">
+            {visible.map(item => (
+              <article key={item.id} className="flex flex-col min-w-0 rounded-xl border border-slate-200 bg-white [container-type:inline-size]">
+                <div className="relative">
+                  <MenuPhoto src={item.image} className="block w-full aspect-[16/10] rounded-t-xl" />
+                  <div className="absolute top-2 right-2 rounded-lg bg-white shadow-sm">{renderSpecial(item)}</div>
+                </div>
+                <div className="flex-1 flex flex-col p-3 xl:p-4 [overflow-wrap:anywhere]">
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>{item.category} · <span className="capitalize">{item.department.toLowerCase()}</span></span>
+                    <DietMark veg={item.isVeg} />
                   </div>
-
-                  <div className="flex-1 relative">
-                    {/* Star Icon for Specials (Toggleable) */}
-                    <button
-                      type="button"
-                      aria-label={item.isSpecial ? "Unmark as Special" : "Mark as Special"}
-                      className="absolute -left-6 top-1 focus:outline-none active:scale-95"
-                      onClick={() => toggleSpecial(item.id, !item.isSpecial)}
-                      style={{ background: "none", border: "none", padding: 0, margin: 0, cursor: "pointer" }}
-                    >
-                      <Star
-                        className="w-5 h-5"
-                        color="#fbbf24"
-                        stroke="#fbbf24"
-                        fill={item.isSpecial ? "#facc15" : "none"}
-                        style={item.isSpecial ? { filter: "drop-shadow(0 1px 1px #eab30890)" } : undefined}
-                        aria-hidden="true"
-                      />
-                    </button>
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-bold text-lg">{item.name}</h3>
-                      {item.isVeg === true && (
-                        <div className="flex items-center justify-center w-4 h-4 border border-green-600 p-0.5">
-                          <div className="w-full h-full bg-green-600 rounded-full" />
-                        </div>
-                      )}
-                      {item.isVeg === false && (
-                        <div className="flex items-center justify-center w-4 h-4 border border-red-600 p-0.5">
-                          <div className="w-full h-full bg-red-600 rounded-full" />
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 mt-1">
-                      <p className="text-sm text-gray-600">{item.category}</p>
-                      <span className="mx-1 text-gray-400">|</span>
-                      {/* Department field from backend */}
-                      <span className="text-xs rounded-full bg-gray-100 px-2 py-0.5 text-gray-700 ml-0">
-                        {getDepartmentLabel(item.department)}
-                      </span>
-                    </div>
-                    <p className="text-orange-600 font-bold text-xl mt-1">
-                      Rs. {item.price}
-                    </p>
+                  <button onClick={() => setEditing(item)} className="mt-1 mb-2 text-left text-sm xl:text-base font-semibold hover:text-brand">
+                    {item.name}
+                  </button>
+                  <div className="mt-auto flex flex-wrap items-baseline gap-x-2">
+                    <span className="text-sm font-semibold text-brand tabular-nums">Rs. {item.price}</span>
+                    {item.portion && <span className="text-xs text-slate-500">{item.portion}</span>}
                   </div>
                 </div>
-              </div>
-
-              {/* AVAILABILITY */}
-              <div className="flex items-center justify-between mb-3 pb-3 border-b">
-                <span className="text-sm font-semibold text-gray-700">Available</span>
-                <button onClick={() => toggleAvailability(item.id, !item.isAvailable)}>
-                  {item.isAvailable ? (
-                    <ToggleRight className="w-8 h-8 text-green-600" />
-                  ) : (
-                    <ToggleLeft className="w-8 h-8 text-gray-400" />
-                  )}
-                </button>
-              </div>
-
-              {/* ACTIONS */}
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setEditItem(item)}
-                  className="flex-1 px-4 py-2 bg-blue-100 text-blue-600 rounded-lg hover:bg-blue-200 font-semibold"
-                >
-                  Edit
-                </button>
-
-                <button
-                  onClick={() => handleDeleteClick(item)}
-                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-red-100 text-red-600 rounded-lg hover:bg-red-200 font-semibold"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  Delete
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {menuItems.length === 0 && (
-          <div className="text-center py-12 text-gray-600">
-            No items found
+                <div className="flex items-center justify-between px-2 xl:px-3 py-2 border-t border-slate-100">
+                  {renderAvailability(item)}
+                  <div className="flex">{renderActions(item)}</div>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="bg-white rounded-xl border border-slate-200">
+            <table className="w-full text-sm text-left">
+              <thead className="hidden md:table-header-group uppercase text-[11px] tracking-wider text-slate-500">
+                <tr>
+                  <th className="pl-5 py-4 font-semibold">Item</th>
+                  <th className="hidden xl:table-cell px-2 font-semibold">Category</th>
+                  <th className="px-2 text-right font-semibold">Price</th>
+                  <th className="px-2 text-center font-semibold">Special</th>
+                  <th className="px-2 text-center font-semibold">Available</th>
+                  <th className="pr-5 text-right font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="block md:table-row-group divide-y md:border-t divide-slate-100">
+                {visible.map(item => (
+                  <tr key={item.id} className="grid grid-cols-[auto_1fr_auto] gap-y-2 p-3 md:table-row hover:bg-slate-50">
+                    <td className="col-span-2 md:py-3 md:pl-5">
+                      <div className="flex items-center gap-3">
+                        <MenuPhoto src={item.image} className="w-14 h-14 sm:w-[72px] sm:h-[54px] rounded-lg shrink-0" />
+                        <div>
+                          <button onClick={() => setEditing(item)} className="text-left hover:text-brand font-semibold flex gap-2 items-center">
+                            {item.name}<DietMark veg={item.isVeg} />
+                          </button>
+                          <p className="text-xs text-slate-500 mt-1">
+                            <span className="xl:hidden">{item.category} · </span>
+                            <span className="capitalize">{item.department.toLowerCase()}</span>
+                            {item.portion && ` · ${item.portion}`}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="hidden xl:table-cell px-2 text-slate-600">{item.category}</td>
+                    <td className="text-right font-semibold tabular-nums whitespace-nowrap self-center pl-2 md:px-2">Rs. {item.price}</td>
+                    <td className="md:text-center md:px-2">{renderSpecial(item)}</td>
+                    <td className="md:text-center px-2 self-center">{renderAvailability(item)}</td>
+                    <td className="md:pr-3 text-right whitespace-nowrap">{renderActions(item)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
-      </main>
-
-      {/* EDIT MODAL */}
-      <EditMenuItemModal
-        isOpen={!!editItem}
-        item={editItem}
-        onClose={() => setEditItem(null)}
-      />
-
-      {/* DELETE CONFIRMATION MODAL */}
-      <ConfirmModal
-        isOpen={showDeleteConfirm}
-        onClose={() => setShowDeleteConfirm(false)}
-        onConfirm={handleConfirmDelete}
-        title="Delete Menu Item?"
-        message={`Are you sure you want to delete "${itemToDelete?.name}"? this action cannot be undone and will remove it from all categories.`}
-        confirmLabel="Delete Item"
-        isLoading={isDeleting}
-        variant="danger"
-      />
-
-      {/* ADD CATEGORY MODAL */}
-      {showCategoryModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6">
-            <h2 className="text-xl font-bold mb-4">Add New Category</h2>
-            <form onSubmit={handleAddCategory}>
-              <input
-                type="text"
-                placeholder="Category Name (e.g. Starters, Drinks)"
-                className="w-full px-4 py-3 border rounded-lg focus:ring-2 focus:ring-orange-500 outline-none mb-4"
-                value={newCategoryName}
-                onChange={(e) => setNewCategoryName(e.target.value)}
-                autoFocus
-                disabled={isAddingCategory}
-              />
-              <div className="flex gap-3">
-                <button
-                  type="submit"
-                  className="flex-1 bg-orange-600 text-white py-2 rounded-lg font-bold hover:bg-orange-700 disabled:opacity-50"
-                  disabled={isAddingCategory || !newCategoryName.trim()}
-                >
-                  {isAddingCategory ? "Saving..." : "Save Category"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowCategoryModal(false)}
-                  className="flex-1 bg-gray-100 text-gray-700 py-2 rounded-lg font-bold hover:bg-gray-200"
-                  disabled={isAddingCategory}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
+      </section>
+      {editing && <EditMenuItemModal item={editing} onClose={() => setEditing(null)}
+        onDelete={() => { setDeleting(editing); setEditing(null); }} />}
+      <ConfirmModal isOpen={!!deleting} onClose={() => setDeleting(null)} onConfirm={confirmDelete}
+        title="Delete menu item?" message={`Remove ${deleting?.name} from the menu? This cannot be undone.`} confirmLabel="Delete item" isLoading={busy} />
+      <dialog ref={categoryDialog} aria-label="Add category" onClose={() => setCategoryError('')} className="p-6 rounded-xl w-[calc(100%-2rem)] max-w-md backdrop:bg-slate-950/50">
+        <h2 className="font-semibold text-xl mb-4">Add category</h2>
+        <form onSubmit={createCategory}>
+          <label className="text-sm text-slate-600">Category name
+            <input required value={name} onChange={e => setName(e.target.value)} className="mt-2 w-full p-3 border rounded-lg outline-brand" />
+          </label>
+          {categoryError && <p className="text-red-700 mt-2 text-sm" role="alert">{categoryError}</p>}
+          <div className="mt-6 flex justify-end text-sm gap-3">
+            <button type="button" onClick={() => categoryDialog.current?.close()} className="px-4">Cancel</button>
+            <button className="px-4 py-2.5 bg-orange-600 text-white rounded-lg disabled:opacity-50" disabled={!name.trim() || busy}>Save category</button>
           </div>
-        </div>
-      )}
+        </form>
+      </dialog>
     </div>
   );
-};
-
-export default AdminMenuView;
+}

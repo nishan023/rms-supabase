@@ -32,10 +32,10 @@ const OnlineEntry: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-8">
+      <div className="bg-white rounded-xl border w-full max-w-md p-8">
         <div className="text-center mb-8">
-          <div className="text-6xl mb-4">🍽️</div>
-          <h1 className="text-2xl font-bold text-gray-900">Welcome!</h1>
+          <img className="mx-auto w-16 h-16 rounded-full mb-4" src="/logo.png" alt="Aaradhya Restaurant" />
+          <h1 className="text-2xl font-bold text-gray-900">Online order</h1>
           <p className="text-gray-600 mt-2">
             Please enter your details to start ordering
           </p>
@@ -68,7 +68,7 @@ const OnlineEntry: React.FC = () => {
             <div className="relative">
               <Phone className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
               <input
-                type="number"
+                type="tel" inputMode="numeric"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="Mobile number "

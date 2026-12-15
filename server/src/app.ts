@@ -1,30 +1,35 @@
 import express from "express";
 const app = express();
 import cors from 'cors';
-import authRoutes from './routes/auth.router.ts';
-import tableRoutes from './routes/table.router.ts';
-import menuRoutes from './routes/menu.router.ts';
-import paymentRoutes from './routes/payment.router.ts';
-import orderRoutes from './routes/order.router.ts';
-import adminRoutes from './routes/admin.router.ts';
-import inventoryRoutes from './routes/inventory.router.ts';
-import reportsRoutes from './routes/reports.router.ts';
+import authRoutes from './routes/auth.router.js';
+import tableRoutes from './routes/table.router.js';
+import menuRoutes from './routes/menu.router.js';
+import paymentRoutes from './routes/payment.router.js';
+import orderRoutes from './routes/order.router.js';
+import adminRoutes from './routes/admin.router.js';
+import inventoryRoutes from './routes/inventory.router.js';
+import reportsRoutes from './routes/reports.router.js';
+import { openapi, swaggerHandlers } from './docs/index.js';
 
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use('/public', express.static('public'));
 
+app.get('/openapi.json', (_req, res) => res.json(openapi));
+app.use('/api-docs', swaggerHandlers);
 
-
-app.use('/auth', authRoutes);
-app.use('/tables', tableRoutes);
-app.use('/menu', menuRoutes);
-app.use('/payments', paymentRoutes);
-app.use('/orders', orderRoutes);
-app.use('/admin/inventory', inventoryRoutes);
-app.use('/admin/reports', reportsRoutes);
-app.use('/admin', adminRoutes);
+export const apiRouters = {
+  '/auth': authRoutes,
+  '/tables': tableRoutes,
+  '/menu': menuRoutes,
+  '/payments': paymentRoutes,
+  '/orders': orderRoutes,
+  '/admin/inventory': inventoryRoutes,
+  '/admin/reports': reportsRoutes,
+  '/admin': adminRoutes,
+};
+for (const [prefix, router] of Object.entries(apiRouters)) app.use(prefix, router);
 
 
 app.get('/', (req, res) => {

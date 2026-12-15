@@ -1,5 +1,6 @@
 import React from 'react';
 import type { MenuItem } from '../../types/menu';
+import MenuPhoto, { DietMark } from '../common/MenuPhoto';
 
 interface MenuProps {
   category: string;
@@ -21,15 +22,13 @@ const Menu: React.FC<MenuProps> = ({ category, items, addToCart }) => {
           >
             <div className="p-4 lg:p-6">
               <div className="flex items-start gap-4">
-                <div className="text-4xl lg:text-5xl">{item.image}</div>
+                <MenuPhoto src={item.image} className="w-16 h-16 rounded-lg" />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1">
                     <h3 className="font-semibold text-base lg:text-lg truncate">
                       {item.name}
                     </h3>
-                    <span className="text-lg flex-shrink-0">
-                      {item.isVeg ? '🟢' : '🔴'}
-                    </span>
+                    <DietMark veg={item.isVeg} />
                   </div>
                   {item.description && (
                     <p className="text-xs lg:text-sm text-gray-600 mb-2 line-clamp-2">

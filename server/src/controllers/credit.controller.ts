@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
-import * as creditService from '../service/credit.service.ts';
-import { AppError } from '../utils/appError.ts';
+import * as creditService from '../service/credit.service.js';
+import { AppError } from '../utils/appError.js';
 
 export const createAccount = async (req: Request, res: Response, next: NextFunction) => {
     try {

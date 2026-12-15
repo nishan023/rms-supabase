@@ -1,6 +1,7 @@
-import prisma from '../config/prisma.ts';
-import { AppError } from '../utils/appError.ts';
+import prisma from '../config/prisma.js';
+import { AppError } from '../utils/appError.js';
 import { OrderStatus, PaymentMethod, CreditTransactionType } from '@prisma/client';
+import { closeSeating } from './seating.service.js';
 
 interface Discount {
     type: 'FIXED' | 'PERCENT';
@@ -17,22 +18,16 @@ interface PaymentPayload {
 
 // Helper: Calculate final payable amount
 export const calculateFinalPayable = (totalAmount: number, discount?: Discount) => {
-    let finalAmount = Number(totalAmount);
-    let discountAmount = 0;
-
-    if (discount) {
-        if (discount.type === 'FIXED') {
-            discountAmount = discount.value;
-        } else if (discount.type === 'PERCENT') {
-            discountAmount = (finalAmount * discount.value) / 100;
-        }
-        finalAmount = finalAmount - discountAmount;
+    const subtotalPaisa = Math.round(totalAmount * 100);
+    if (discount && (!['FIXED', 'PERCENT'].includes(discount.type) ||
+        !Number.isFinite(discount.value) || discount.value < 0 ||
+        discount.value > (discount.type === 'PERCENT' ? 100 : totalAmount))) {
+        throw new AppError('Discount must be between zero and the full bill amount.', 400);
     }
-
-    // Ensure no negative amount
-    finalAmount = Math.max(0, finalAmount);
-
-    return { finalAmount, discountAmount };
+    const discountPaisa = discount?.type === 'PERCENT'
+        ? Math.round(subtotalPaisa * discount.value / 100)
+        : Math.round((discount?.value ?? 0) * 100);
+    return { finalAmount: (subtotalPaisa - discountPaisa) / 100, discountAmount: discountPaisa / 100 };
 };
 
 // Helper: Validate order and get details
@@ -73,7 +68,7 @@ export const processCashPayment = async ({ orderId, discount, cashAmount }: Paym
     const order = await getOrder(orderId);
     const { finalAmount, discountAmount } = calculateFinalPayable(Number(order.totalAmount), discount);
 
-    if (!cashAmount || cashAmount < finalAmount) {
+    if (cashAmount == null || !Number.isFinite(cashAmount) || cashAmount < finalAmount) {
         throw new AppError(`Insufficient cash amount. Expected: ${finalAmount}`, 400);
     }
 
@@ -81,6 +76,7 @@ export const processCashPayment = async ({ orderId, discount, cashAmount }: Paym
 
     // Transaction
     const updatedOrder = await prisma.$transaction(async (tx) => {
+        await closeSeating(tx, order);
         // Create Payment Record
         await tx.payment.create({
             data: {
@@ -118,6 +114,7 @@ export const processOnlinePayment = async ({ orderId, discount }: PaymentPayload
     const { finalAmount, discountAmount } = calculateFinalPayable(Number(order.totalAmount), discount);
 
     const updatedOrder = await prisma.$transaction(async (tx) => {
+        await closeSeating(tx, order);
         await tx.payment.create({
             data: {
                 orderId,
@@ -154,11 +151,12 @@ export const processMixedPayment = async ({ orderId, discount, cashAmount, onlin
     const cAmount = Number(cashAmount || 0);
     const oAmount = Number(onlineAmount || 0);
 
-    if (Math.abs((cAmount + oAmount) - finalAmount) > 0.01) {
+    if (cAmount < 0 || oAmount < 0 || Math.round((cAmount + oAmount) * 100) !== Math.round(finalAmount * 100)) {
         throw new AppError(`Total payment (${cAmount + oAmount}) does not match final payable (${finalAmount})`, 400);
     }
 
     const updatedOrder = await prisma.$transaction(async (tx) => {
+        await closeSeating(tx, order);
         await tx.payment.create({
             data: {
                 orderId,
@@ -203,6 +201,7 @@ export const processCreditPayment = async ({ orderId, customerPhone, discount }:
     }
 
     const updatedOrder = await prisma.$transaction(async (tx) => {
+        await closeSeating(tx, order);
         // Create a CHARGE Transaction (ADD DEBT)
         await tx.creditTransaction.create({
             data: {
@@ -247,7 +246,7 @@ export const processCreditPayment = async ({ orderId, customerPhone, discount }:
 
     return {
         message: 'Credit payment successful',
-        bill: generateBillData(order, finalAmount, 0, PaymentMethod.CREDIT)
+        bill: generateBillData(order, finalAmount, discountAmount, PaymentMethod.CREDIT)
     };
 };
 

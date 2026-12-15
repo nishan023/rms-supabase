@@ -39,6 +39,7 @@ export interface Order {
   paymentMethod?: PaymentMethod;
   discountType?: DiscountType;
   discountValue?: number;
+  discountAmount?: number;
   finalAmountAfterDiscount?: number;
   notes?: string;
 }
